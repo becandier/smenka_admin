@@ -81,6 +81,24 @@ export const getCurrentOrg = (): CurrentOrg | null => {
 
 export const getCurrentOrgId = (): string | null => getCurrentOrg()?.id ?? null;
 
+// Вход начинает сессию без выбранной организации (authProvider.login). OrgProvider держит выбор
+// ещё и в React-состоянии: он живёт выше <Admin> и переживает выход и вход в той же вкладке, а
+// выход стирает только хранилище — без сброса B получил бы организацию A и 403 на её запросы.
+// На выходе состояние не сбрасывается: OrgSwitcher, пока права A ещё в кэше, выбрал бы её снова.
+const currentOrgResetListeners = new Set<() => void>();
+
+export const subscribeCurrentOrgReset = (listener: () => void): (() => void) => {
+  currentOrgResetListeners.add(listener);
+  return () => {
+    currentOrgResetListeners.delete(listener);
+  };
+};
+
+export const resetCurrentOrg = (): void => {
+  localStorage.removeItem(ORG_KEY);
+  currentOrgResetListeners.forEach((listener) => listener());
+};
+
 export const setCurrentOrg = (org: CurrentOrg | null): void => {
   if (org && org.id) localStorage.setItem(ORG_KEY, JSON.stringify(org));
   else localStorage.removeItem(ORG_KEY);

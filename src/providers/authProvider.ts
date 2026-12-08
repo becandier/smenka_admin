@@ -5,6 +5,7 @@ import {
   clearTokens,
   getAccessToken,
   getRefreshToken,
+  resetCurrentOrg,
   setTokens,
 } from '../config';
 import { postJsonRaw } from './httpJson';
@@ -245,6 +246,7 @@ export const authProvider: AuthProvider = {
     // Вход поверх живой сессии этого браузера — сначала она завершается, как при выходе: push
     // прежнего аккаунта не должен остаться за браузером.
     if (getAccessToken() || getRefreshToken()) await endSession();
+    resetCurrentOrg();
     setTokens(data.access_token, data.refresh_token);
     permissionsCache = null;
     void retryPendingPushUnsubscribe().catch(() => undefined);

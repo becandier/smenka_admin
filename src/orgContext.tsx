@@ -1,5 +1,10 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
-import { type CurrentOrg, getCurrentOrg, setCurrentOrg as persist } from './config';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  type CurrentOrg,
+  getCurrentOrg,
+  setCurrentOrg as persist,
+  subscribeCurrentOrgReset,
+} from './config';
 import { queryClient } from './queryClient';
 
 interface OrgContextValue {
@@ -20,6 +25,16 @@ export const OrgProvider = ({ children }: { children: ReactNode }) => {
     queryClient.removeQueries({ queryKey: ['auth', 'canAccess'] });
     setOrg(next);
   }, []);
+
+  // Вход другого (или того же) пользователя в этой вкладке — выбор прошлой сессии не переносится.
+  useEffect(
+    () =>
+      subscribeCurrentOrgReset(() => {
+        queryClient.removeQueries({ queryKey: ['auth', 'canAccess'] });
+        setOrg(null);
+      }),
+    [],
+  );
 
   return <OrgContext.Provider value={{ org, selectOrg }}>{children}</OrgContext.Provider>;
 };

@@ -25,6 +25,7 @@ vi.mock('../push/firebase', () => {
 });
 
 import { authProvider } from './authProvider';
+import { subscribeCurrentOrgReset } from '../config';
 import { registerPushDevice } from '../push/device';
 import { loadPushClient, withPushLock } from '../push/firebase';
 import { currentSessionUserId, pushDeviceStoreFor } from '../push/storage';
@@ -247,6 +248,18 @@ describe('authProvider: 401 и вход поверх живой сессии', (
     expect(storage.getItem('smenka_admin_refresh_token')).toBe('new-refresh');
     await vi.waitFor(() => expect(storedDevice()).toBeNull());
     expect(client.deleteToken).toHaveBeenCalledOnce();
+  });
+
+  it('вход начинается без выбранной организации: хранилище и OrgProvider сброшены', async () => {
+    storage.removeItem('smenka_admin_access_token');
+    storage.removeItem('smenka_admin_refresh_token');
+    storage.setItem('smenka_admin_current_org', JSON.stringify({ id: 'org-a', name: 'Org A' }));
+    const reset = vi.fn();
+    const unsubscribe = subscribeCurrentOrgReset(reset);
+    await authProvider.login({ username: 'b@example.com', password: 'secret' });
+    unsubscribe();
+    expect(storage.getItem('smenka_admin_current_org')).toBeNull();
+    expect(reset).toHaveBeenCalled();
   });
 
   it('обычный вход (сессии нет) — без выхода; отписка, не дописанная прошлым выходом, повторяется', async () => {
