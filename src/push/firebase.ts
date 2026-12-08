@@ -102,11 +102,22 @@ export const loadPushClient = (): Promise<PushClient | null> => {
   return pushClient;
 };
 
-// Выход, о котором сервер не узнал (сессия уже мертва или POST /auth/logout не прошёл): устройство
-// на бэке осталось за прежним аккаунтом, и его push продолжили бы приходить в этот браузер.
-// Отписываем браузер от FCM: следующая отправка получит UNREGISTERED, и бэк удалит устройство.
-// Разрешение браузера не меняется; следующий вход зарегистрирует новый токен.
-export const forgetPushSubscription = async (): Promise<void> => {
-  const client = await loadPushClient();
-  await client?.deleteToken();
-};
+// Регистрация, выключение и отписка при выходе из нескольких вкладок выполняются по очереди
+// (Web Locks): SDK не создаёт два токена, выключение не перетирается параллельной регистрацией,
+// а отписка после выхода — регистрацией следующего входа.
+export const withPushLock = async <T>(task: () => Promise<T>): Promise<T> =>
+  'locks' in navigator ? await navigator.locks.request('smenka-admin-push', task) : task();
+
+// Выход (правило для обоих клиентов, web_push/STATUS.md): браузер отписывается от FCM при любом
+// выходе — и когда бэк уже удалил устройство по push_token, и когда он о выходе не узнал (сессия
+// мертва, запрос не прошёл): тогда следующая отправка получит UNREGISTERED, и бэк удалит
+// устройство сам. Разрешение браузера не меняется; следующий вход зарегистрирует новый токен.
+// SW нашего scope нет — push в этом браузере не включали, SDK не грузим (deleteToken без
+// регистрации зарегистрировал бы SW сам).
+export const forgetPushSubscription = (): Promise<void> =>
+  withPushLock(async () => {
+    if (!('serviceWorker' in navigator)) return;
+    if (!(await navigator.serviceWorker.getRegistration(PUSH_SW_SCOPE))) return;
+    const client = await loadPushClient();
+    await client?.deleteToken();
+  });

@@ -83,6 +83,35 @@ export const parseStoredPushDevice = (raw: string | null): PushDevice | null => 
   return id && token ? { id, token } : null;
 };
 
+// Флаг «выключено пользователем» — по пользователю, правило для обоих клиентов (web_push/STATUS.md):
+// {"<userId>": true} в localStorage. Выход флаг не сбрасывает: выключение пользователем A не мешает
+// автоматической регистрации B в том же браузере, а A после повторного входа остаётся без push.
+export type PushDisabledUsers = Readonly<Record<string, true>>;
+
+export const parsePushDisabledUsers = (raw: string | null): PushDisabledUsers => {
+  if (!raw) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(asRecord(parsed)).filter(
+      (entry): entry is [string, true] => entry[0] !== '' && entry[1] === true,
+    ),
+  );
+};
+
+export const withPushDisabledUser = (
+  users: PushDisabledUsers,
+  userId: string,
+  disabled: boolean,
+): PushDisabledUsers => {
+  const rest = Object.fromEntries(Object.entries(users).filter(([id]) => id !== userId));
+  return disabled ? { ...rest, [userId]: true } : rest;
+};
+
 // Тело POST /auth/logout: push_token — токен этого браузера, бэк удалит устройство, если оно
 // принадлежит пользователю refresh-токена (web_push/backend.md, «API»).
 export const logoutRequestBody = (

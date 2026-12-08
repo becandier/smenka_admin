@@ -15,7 +15,7 @@ export interface PushDeviceApi {
   deletePushDevice: (deviceId: string) => Promise<unknown>;
 }
 
-// Локальное состояние (push/storage.ts → pushDeviceStore).
+// Локальное состояние; флаг «выключено» — текущего пользователя (push/storage.ts → pushDeviceStoreFor).
 export interface PushDeviceStore {
   getDevice: () => PushDevice | null;
   setDevice: (device: PushDevice) => void;

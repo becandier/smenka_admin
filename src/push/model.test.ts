@@ -9,6 +9,7 @@ import {
   logoutRequestBody,
   parsePushClickMessage,
   parsePushConfig,
+  parsePushDisabledUsers,
   parseStoredPushDevice,
   parseStoredTimestamp,
   pushDeviceBody,
@@ -17,6 +18,7 @@ import {
   pushToggleState,
   registeredDeviceId,
   shouldShowPushBanner,
+  withPushDisabledUser,
   type PushUiState,
 } from './model';
 
@@ -105,6 +107,21 @@ describe('разбор localStorage', () => {
     expect(parseStoredPushDevice('{"id":"d","token":""}')).toBeNull();
     expect(parseStoredPushDevice('not json')).toBeNull();
     expect(parseStoredPushDevice(null)).toBeNull();
+  });
+
+  it('выключившие push пользователи: только true по непустому id', () => {
+    expect(parsePushDisabledUsers('{"u1":true,"u2":false,"u3":1,"":true}')).toEqual({ u1: true });
+    expect(parsePushDisabledUsers('[true]')).toEqual({});
+    expect(parsePushDisabledUsers('not json')).toEqual({});
+    expect(parsePushDisabledUsers(null)).toEqual({});
+  });
+
+  it('флаг одного пользователя не трогает других', () => {
+    const users = withPushDisabledUser({ u1: true }, 'u2', true);
+    expect(users).toEqual({ u1: true, u2: true });
+    expect(withPushDisabledUser(users, 'u1', false)).toEqual({ u2: true });
+    expect(withPushDisabledUser({ u1: true }, 'u1', true)).toEqual({ u1: true });
+    expect(withPushDisabledUser({}, 'u1', false)).toEqual({});
   });
 
   it('отметка времени: положительное число', () => {

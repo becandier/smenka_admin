@@ -209,21 +209,18 @@ export const authProvider: AuthProvider = {
     const refresh = getRefreshToken();
     // Push этого браузера (web_push/admin.md §4): бэк удаляет устройство с этим токеном, если
     // оно принадлежит пользователю refresh-токена.
-    const pushDevice = getPushDevice();
-    let serverLoggedOut = false;
     if (refresh) {
       try {
-        await post('/auth/logout', logoutRequestBody(refresh, pushDevice));
-        serverLoggedOut = true;
+        await post('/auth/logout', logoutRequestBody(refresh, getPushDevice()));
       } catch {
         // выход локально даже если бэк недоступен
       }
     }
-    // Сервер о выходе не узнал (сессия уже мертва или запрос не прошёл) — устройство осталось за
-    // этим аккаунтом: отписываем браузер от FCM, не задерживая выход.
-    if (pushDevice && !serverLoggedOut) void forgetPushSubscription().catch(() => undefined);
-    // Разрешение браузера и флаг «выключено пользователем» не трогаем.
+    // При любом выходе устройство стирается локально, а браузер отписывается от FCM — фоном, не
+    // задерживая выход (push/firebase.ts). Разрешение браузера и флаг «выключено пользователем»
+    // не трогаем.
     clearPushDevice();
+    void forgetPushSubscription().catch(() => undefined);
     clearTokens();
     permissionsCache = null;
   },
