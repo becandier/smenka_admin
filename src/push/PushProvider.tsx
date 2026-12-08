@@ -6,25 +6,16 @@ import { useQuery } from '@tanstack/react-query';
 import { useDataProvider, useNotify } from 'react-admin';
 import { useRefreshNotifications } from '../notifications/hooks';
 import { PushContext, type PushContextValue } from './context';
+import { disablePushDevice, registerPushDevice, type PushDeviceApi } from './device';
 import { loadPushClient, type PushClient } from './firebase';
-import {
-  apiErrorCode,
-  isBannerSnoozed,
-  parsePushConfig,
-  pushDeviceBody,
-  pushErrorMessage,
-  registeredDeviceId,
-  type PushUiState,
-} from './model';
+import { isBannerSnoozed, parsePushConfig, pushErrorMessage, type PushUiState } from './model';
 import {
   PUSH_STORAGE_KEYS,
-  clearPushDevice,
   getBannerDismissedAt,
   getPushDevice,
   isPushDisabledByUser,
+  pushDeviceStore,
   setBannerDismissedAt,
-  setPushDevice,
-  setPushDisabledByUser,
 } from './storage';
 
 const PUSH_CONFIG_KEY = ['push', 'config'] as const;
@@ -64,6 +55,14 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
   const dataProvider = useDataProvider();
   const notify = useNotify();
   const [canPush] = useState(browserCanPush);
+  // Методы dataProvider (через обёртку useDataProvider: 401 разлогинивает) для push/device.ts.
+  const api = useMemo<PushDeviceApi>(
+    () => ({
+      registerPushDevice: (body) => dataProvider.registerPushDevice(body),
+      deletePushDevice: (deviceId) => dataProvider.deletePushDevice(deviceId),
+    }),
+    [dataProvider],
+  );
 
   // Ошибка или старый бэк без /push/config — push просто недоступен, без тоста.
   const config = useQuery({
@@ -146,35 +145,43 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
     };
   }, [syncLocal]);
 
-  // POST /push/devices с токеном этого браузера; сервер делает upsert по токену и переносит
-  // устройство при смене аккаунта. Одновременные вызовы в вкладке ждут один и тот же запрос.
-  const inFlight = useRef<Promise<void> | null>(null);
+  // POST /push/devices с токеном этого браузера (push/device.ts); сервер делает upsert по токену
+  // и переносит устройство при смене аккаунта.
   const lastRegisteredAt = useRef<number | null>(null);
-  const register = useCallback(async () => {
-    if (!client || !vapidKey) return;
-    inFlight.current ??= withPushLock(async () => {
-      const token = await client.getToken(vapidKey);
-      const raw = await dataProvider.registerPushDevice(pushDeviceBody(token, navigator.userAgent));
-      const id = registeredDeviceId(raw);
-      if (!id) throw new Error('Сервер не вернул id устройства');
-      setPushDevice({ id, token });
-    }).finally(() => {
-      inFlight.current = null;
-    });
-    await inFlight.current;
-    lastRegisteredAt.current = Date.now();
-  }, [client, vapidKey, dataProvider]);
+  const register = useCallback(
+    async (explicit: boolean) => {
+      if (!client || !vapidKey) return;
+      const done = await withPushLock(() =>
+        registerPushDevice({
+          client,
+          vapidKey,
+          api,
+          store: pushDeviceStore,
+          userAgent: navigator.userAgent,
+          explicit,
+        }),
+      );
+      if (done) lastRegisteredAt.current = Date.now();
+    },
+    [client, vapidKey, api],
+  );
 
   // Автоматическая регистрация (mobile.md §5): при открытии админки после входа и при возврате
   // в давно открытую вкладку — если разрешение уже выдано и пользователь не выключил push.
+  // Повторные вызовы, пока регистрация идёт (StrictMode, смена состояния), её не дублируют.
+  const autoInFlight = useRef(false);
   const autoRegisterAllowed = available && permission === 'granted' && !local.disabledByUser;
   const autoRegister = useCallback(() => {
-    if (!autoRegisterAllowed) return;
+    if (!autoRegisterAllowed || autoInFlight.current) return;
     const last = lastRegisteredAt.current;
     if (last !== null && Date.now() - last < REREGISTER_AFTER_MS) return;
-    register()
+    autoInFlight.current = true;
+    register(false)
       .catch((error: unknown) => console.warn('push: регистрация устройства не удалась', error))
-      .finally(syncLocal);
+      .finally(() => {
+        autoInFlight.current = false;
+        syncLocal();
+      });
   }, [autoRegisterAllowed, register, syncLocal]);
 
   useEffect(() => {
@@ -197,8 +204,7 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
       const next = await requested;
       setPermission(next);
       if (next !== 'granted') return;
-      await register();
-      setPushDisabledByUser(false);
+      await register(true);
     } catch (error) {
       notify(pushErrorMessage(error, 'Не удалось включить push-уведомления'), { type: 'error' });
     } finally {
@@ -210,29 +216,15 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
   const disable = useCallback(async () => {
     setBusy(true);
     try {
-      await withPushLock(async () => {
-        const device = getPushDevice();
-        if (device) {
-          try {
-            await dataProvider.deletePushDevice(device.id);
-          } catch (error) {
-            // Устройство уже удалено на бэке (например, FCM ответил UNREGISTERED) — цель достигнута.
-            if (apiErrorCode(error) !== 'PUSH_DEVICE_NOT_FOUND') throw error;
-          }
-        }
-        setPushDisabledByUser(true);
-        clearPushDevice();
-        lastRegisteredAt.current = null;
-        // Локальная отписка от FCM. Устройство на бэке уже удалено, поэтому сбой не критичен.
-        await client?.deleteToken().catch(() => undefined);
-      });
+      await withPushLock(() => disablePushDevice({ client, api, store: pushDeviceStore }));
+      lastRegisteredAt.current = null;
     } catch (error) {
       notify(pushErrorMessage(error, 'Не удалось выключить push-уведомления'), { type: 'error' });
     } finally {
       syncLocal();
       setBusy(false);
     }
-  }, [client, dataProvider, notify, syncLocal]);
+  }, [client, api, notify, syncLocal]);
 
   const dismissBanner = useCallback(() => {
     setBannerDismissedAt(Date.now());

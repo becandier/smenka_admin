@@ -3,6 +3,7 @@ import { API_BASE_URL, getAccessToken, getRefreshToken, setTokens, clearTokens }
 import { postJsonRaw } from './httpJson';
 import { fetchWithAuthRetry } from './tokenRefresh';
 import { getCurrentOrgId } from '../config';
+import { logoutRequestBody } from '../push/model';
 import { clearPushDevice, getPushDevice } from '../push/storage';
 import {
   actionLevel,
@@ -211,10 +212,7 @@ export const authProvider: AuthProvider = {
     const pushDevice = getPushDevice();
     if (refresh) {
       try {
-        await post('/auth/logout', {
-          refresh_token: refresh,
-          ...(pushDevice ? { push_token: pushDevice.token } : {}),
-        });
+        await post('/auth/logout', logoutRequestBody(refresh, pushDevice));
       } catch {
         // выход локально даже если бэк недоступен
       }

@@ -91,6 +91,16 @@ export const parseStoredPushDevice = (raw: string | null): PushDevice | null => 
   return id && token ? { id, token } : null;
 };
 
+// Тело POST /auth/logout: push_token — токен этого браузера, бэк удалит устройство, если оно
+// принадлежит пользователю refresh-токена (web_push/backend.md, «API»).
+export const logoutRequestBody = (
+  refreshToken: string,
+  device: PushDevice | null,
+): { refresh_token: string; push_token?: string } =>
+  device
+    ? { refresh_token: refreshToken, push_token: device.token }
+    : { refresh_token: refreshToken };
+
 // Отметка времени (мс) из localStorage; null — нет или испорчена.
 export const parseStoredTimestamp = (raw: string | null): number | null => {
   if (!raw) return null;

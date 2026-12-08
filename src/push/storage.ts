@@ -1,5 +1,6 @@
 // Локальное состояние push этого браузера (localStorage, общее для вкладок). Без firebase и
 // React: читает и authProvider.logout (push_token), который не должен тянуть SDK.
+import type { PushDeviceStore } from './device';
 import { parseStoredPushDevice, parseStoredTimestamp, type PushDevice } from './model';
 
 const DEVICE_KEY = 'smenka_admin_push_device';
@@ -36,3 +37,12 @@ export const getBannerDismissedAt = (): number | null =>
 
 export const setBannerDismissedAt = (at: number): void =>
   localStorage.setItem(BANNER_DISMISSED_KEY, String(at));
+
+// Хранилище для регистрации и выключения (push/device.ts).
+export const pushDeviceStore: PushDeviceStore = {
+  getDevice: getPushDevice,
+  setDevice: setPushDevice,
+  clearDevice: clearPushDevice,
+  isDisabledByUser: isPushDisabledByUser,
+  setDisabledByUser: setPushDisabledByUser,
+};
