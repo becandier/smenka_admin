@@ -44,8 +44,13 @@ let refreshInFlight: Promise<boolean> | null = null;
 // нужен: можно сразу сказать «да, обновлён» и повторить исходный запрос с новым токеном.
 // Без этой проверки «штормовые» пачки 401, пришедшие не строго одновременно, а с небольшим
 // разбросом по времени, каждая заново бьёт по /auth/refresh, хотя токен уже свежий.
+//
+// Запрос ушёл без access (сессию уже завершили: checkError после 401 или выход) — refresh не
+// выполняется: оставшийся до logout refresh-токен не должен «оживлять» завершённую сессию. Если
+// за это время вошли заново, первая проверка повторит запрос с новым токеном.
 export const refreshTokens = (usedToken: string | null): Promise<boolean> => {
   if (usedToken !== getAccessToken()) return Promise.resolve(true);
+  if (usedToken === null) return Promise.resolve(false);
   if (!refreshInFlight) {
     refreshInFlight = performRefresh().finally(() => {
       refreshInFlight = null;

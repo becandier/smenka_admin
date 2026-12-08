@@ -180,19 +180,35 @@ const loadPermissionsCached = (): Promise<Permissions> => {
 // аккаунтом из старой вкладки или «Назад» на экран входа): бэк узнаёт о выходе по refresh-токену
 // и удаляет устройство по push_token (web_push/admin.md §4), push этого браузера отписывается
 // (push/session.ts), токены стираются. Выход локально выполняется, даже если бэк недоступен.
-const endSession = async (): Promise<void> => {
+//
+// Токены стираются синхронно, до запроса: пока POST /auth/logout висит, можно войти снова (в этой
+// или другой вкладке), и поздний clearTokens() стёр бы уже новые токены; а оставшийся refresh
+// позволил бы запросу без access «оживить» сессию через /auth/refresh. Параллельные вызовы
+// (несколько 401 подряд → несколько logout) ждут уже начатый выход, второго POST и второй
+// отписки нет.
+let sessionEnding: Promise<void> | null = null;
+
+const endSession = (): Promise<void> => {
   const refresh = getRefreshToken();
+  if (sessionEnding && refresh === null && getAccessToken() === null) return sessionEnding;
   const pushDevice = beginPushLogout();
-  if (refresh) {
-    try {
-      await post('/auth/logout', logoutRequestBody(refresh, pushDevice));
-    } catch {
-      // выход локально даже если бэк недоступен
-    }
-  }
-  finishPushLogout();
   clearTokens();
   permissionsCache = null;
+  const ending = (async () => {
+    if (refresh) {
+      try {
+        await post('/auth/logout', logoutRequestBody(refresh, pushDevice));
+      } catch {
+        // выход локально даже если бэк недоступен
+      }
+    }
+    finishPushLogout();
+  })();
+  sessionEnding = ending;
+  void ending.finally(() => {
+    if (sessionEnding === ending) sessionEnding = null;
+  });
+  return ending;
 };
 
 export const authProvider: AuthProvider = {

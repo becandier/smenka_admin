@@ -142,6 +142,49 @@ describe('authProvider.logout и push', () => {
   });
 });
 
+// POST /auth/logout, ответ на который придёт по вызову release().
+const hangLogout = (): (() => void) => {
+  let release = (): void => undefined;
+  fetchMock.mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        release = () => void resolve(new Response('{"data":{},"error":null}', { status: 200 }));
+      }),
+  );
+  return () => release();
+};
+
+describe('authProvider.logout: гонки', () => {
+  it('POST /auth/logout висит, а пользователь вошёл заново — новые токены остаются', async () => {
+    const release = hangLogout();
+    const loggingOut = authProvider.logout({});
+    expect(storage.getItem('smenka_admin_access_token')).toBeNull();
+    expect(storage.getItem('smenka_admin_refresh_token')).toBeNull();
+    await authProvider.login({ username: 'b@example.com', password: 'secret' });
+    release();
+    await loggingOut;
+    expect(requests().map((r) => r.path)).toEqual(['/auth/logout', '/auth/login']);
+    expect(storage.getItem('smenka_admin_access_token')).toBe('new-access');
+    expect(storage.getItem('smenka_admin_refresh_token')).toBe('new-refresh');
+  });
+
+  it('несколько 401 подряд → несколько logout: один POST /auth/logout и одна отписка', async () => {
+    const release = hangLogout();
+    await Promise.all(
+      [1, 2, 3].map(() => authProvider.checkError({ status: 401 }).catch(() => undefined)),
+    );
+    const logouts = [1, 2, 3].map(() => authProvider.logout({}));
+    release();
+    await Promise.all(logouts);
+    expect(requests()).toEqual([
+      { path: '/auth/logout', body: { refresh_token: 'refresh', push_token: 'fcm-token' } },
+    ]);
+    await vi.waitFor(() => expect(storedDevice()).toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(client.deleteToken).toHaveBeenCalledOnce();
+  });
+});
+
 describe('authProvider: 401 и вход поверх живой сессии', () => {
   it('checkError на 401 стирает только access: logout ещё отправит refresh и push_token', async () => {
     await expect(authProvider.checkError({ status: 401 })).rejects.toThrow();
