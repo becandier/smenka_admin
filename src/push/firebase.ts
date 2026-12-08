@@ -55,8 +55,8 @@ const whenActive = (registration: ServiceWorkerRegistration): Promise<ServiceWor
 
 const createPushClient = async (): Promise<PushClient | null> => {
   const [appModule, messagingModule] = await Promise.all([
-    import('firebase/app'),
-    import('firebase/messaging'),
+    import('@firebase/app'),
+    import('@firebase/messaging'),
   ]);
   if (!(await messagingModule.isSupported())) return null;
 

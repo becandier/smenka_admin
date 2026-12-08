@@ -3,7 +3,7 @@
 // согласованными с источниками. Поведение SW (показ, нажатие) проверяется вручную в Chrome —
 // см. web_push/STATUS.md.
 import { describe, expect, it } from 'vitest';
-import { SDK_VERSION } from 'firebase/app';
+import { SDK_VERSION } from '@firebase/app';
 import swSource from '../../public/firebase-messaging-sw.js?raw';
 import packageJson from '../../package.json';
 import { FIREBASE_WEB_CONFIG } from '../config';
@@ -24,9 +24,14 @@ const swFirebaseConfig = (): unknown => {
 };
 
 describe('firebase-messaging-sw.js', () => {
-  it('compat-скрипты той же версии, что firebase в бандле, а версия в package.json закреплена точно', () => {
+  it('compat-скрипты той же версии, что SDK в бандле, а пакеты SDK закреплены точно', () => {
+    // SDK_VERSION @firebase/app — версия релиза Firebase JS SDK (та, что у compat-скриптов
+    // на gstatic), а не собственная версия пакета.
     expect(constant('FIREBASE_VERSION')).toBe(SDK_VERSION);
-    expect(packageJson.dependencies.firebase).toBe(SDK_VERSION);
+    const deps: Record<string, string> = packageJson.dependencies;
+    expect(deps['@firebase/app']).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(deps['@firebase/messaging']).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(deps.firebase).toBeUndefined();
   });
 
   it('конфиг Firebase совпадает с FIREBASE_WEB_CONFIG', () => {
