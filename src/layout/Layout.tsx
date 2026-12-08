@@ -51,6 +51,7 @@ import ManageAccountsIcon from '@mui/icons-material/ManageAccounts';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { OrgSwitcher } from '../components/OrgSwitcher';
+import { NotificationBell } from '../notifications/NotificationBell';
 import { OAUTH_LOGIN_ENABLED } from '../config';
 import { useCurrentOrg } from '../orgContext';
 import { useOrgAccess } from '../utils/useOrgAccess';
@@ -74,6 +75,8 @@ const MyAppBar = () => (
     />
     <TitlePortal />
     <OrgSwitcher />
+    {/* Уведомления пользователя (checklist_notifications): видны всем вошедшим. */}
+    <NotificationBell />
   </AppBar>
 );
 

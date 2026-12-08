@@ -70,6 +70,8 @@ import { PaymentList } from './resources/payments';
 import { TariffPage } from './resources/tariff';
 import { KnowledgePage } from './resources/knowledge/KnowledgePage';
 import { PlatformSettingsPage } from './resources/platformSettings';
+import { NotificationsPage } from './notifications/NotificationsPage';
+import { NOTIFICATIONS_PATH } from './notifications/model';
 import { OAUTH_LOGIN_ENABLED } from './config';
 import { queryClient } from './queryClient';
 import { RequireAccess } from './components/RequireAccess';
@@ -262,6 +264,9 @@ export const App = () => (
             {OAUTH_LOGIN_ENABLED && (
               <Route path="/platform-settings" element={<PlatformSettingsPage />} />
             )}
+            {/* «Уведомления» (checklist_notifications) — личная лента пользователя, без
+                RequireAccess: адресат — он сам, права раздела не нужны. */}
+            <Route path={NOTIFICATIONS_PATH} element={<NotificationsPage />} />
           </CustomRoutes>
         </>
       )}
