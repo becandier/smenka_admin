@@ -3,7 +3,7 @@
 // Ответы разбираются по форме, а не приводятся типом: бэк делается параллельно, а обёртка
 // useDataProvider после разлогина подменяет ответ заглушкой.
 import { NOTIFICATIONS_PATH, asRecord, nonEmptyString } from '../notifications/model';
-import { networkErrorMessage } from '../utils/networkError';
+import { NETWORK_ERROR_CODE, networkErrorMessage } from '../utils/networkError';
 
 // Service worker — путь и scope по умолчанию Firebase SDK (public/firebase-messaging-sw.js).
 export const PUSH_SW_PATH = '/firebase-messaging-sw.js';
@@ -140,6 +140,23 @@ export const withTimeout = <T>(promise: Promise<T>, ms: number, operation: strin
       },
     );
   });
+
+// Повтор автоматической регистрации (правило для обоих клиентов): сеть, 5xx (например, 502 во
+// время автодеплоя) и таймаут — через 1, 5 и 15 минут и при возврате во вкладку; 4xx — не
+// повторяем до перезагрузки или явного включения; прочее (ошибки FCM в браузере) — только при
+// возврате во вкладку.
+export const REGISTRATION_RETRY_DELAYS_MS = [60_000, 300_000, 900_000] as const;
+
+export type RegistrationFailure = 'retry' | 'permanent' | 'other';
+
+export const registrationFailure = (error: unknown): RegistrationFailure => {
+  if (error instanceof PushTimeoutError) return 'retry';
+  if (apiErrorCode(error) === NETWORK_ERROR_CODE) return 'retry';
+  const status = asRecord(error).status;
+  if (typeof status === 'number' && status >= 500) return 'retry';
+  if (typeof status === 'number' && status >= 400) return 'permanent';
+  return 'other';
+};
 
 // Флаг «выключено пользователем» — по пользователю, правило для обоих клиентов (web_push/STATUS.md):
 // {"<userId>": true} в localStorage. Выход флаг не сбрасывает: выключение пользователем A не мешает

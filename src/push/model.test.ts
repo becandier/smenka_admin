@@ -16,6 +16,7 @@ import {
   isDeviceOf,
   isNotificationId,
   jwtSubject,
+  registrationFailure,
   withTimeout,
   pushDeviceBody,
   pushErrorMessage,
@@ -286,12 +287,32 @@ describe('маршрут /push/:id', () => {
   });
 });
 
-describe('таймаут операций push', () => {
+describe('таймаут и повтор регистрации', () => {
   it('withTimeout — результат, ошибка операции или PushTimeoutError', async () => {
     await expect(withTimeout(Promise.resolve(1), 50, 'op')).resolves.toBe(1);
     await expect(withTimeout(Promise.reject(new Error('boom')), 50, 'op')).rejects.toThrow('boom');
     await expect(withTimeout(new Promise(() => undefined), 10, 'getToken')).rejects.toBeInstanceOf(
       PushTimeoutError,
     );
+  });
+
+  it('сеть, 5xx и таймаут — повтор; 4xx — без повтора; ошибки FCM — только при возврате во вкладку', () => {
+    const net = networkHttpErrorArgs();
+    expect(registrationFailure(new FakeHttpError(net.message, net.status, net.body))).toBe('retry');
+    expect(registrationFailure(new FakeHttpError('Bad Gateway', 502, {}))).toBe('retry');
+    expect(registrationFailure(new PushTimeoutError('POST /push/devices'))).toBe('retry');
+    expect(
+      registrationFailure(new FakeHttpError('Ошибка', 422, { code: 'VALIDATION_ERROR' })),
+    ).toBe('permanent');
+    expect(registrationFailure(new FakeHttpError('Нет доступа', 403, { code: 'FORBIDDEN' }))).toBe(
+      'permanent',
+    );
+    expect(
+      registrationFailure(
+        Object.assign(new Error('Messaging: token-subscribe-failed'), {
+          code: 'messaging/token-subscribe-failed',
+        }),
+      ),
+    ).toBe('other');
   });
 });
