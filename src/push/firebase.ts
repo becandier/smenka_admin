@@ -65,11 +65,17 @@ const createPushClient = async (): Promise<PushClient | null> => {
 
   // SW регистрируем сами, по тому же пути и scope, что SDK по умолчанию (см. комментарий в
   // public/firebase-messaging-sw.js): регистрация одна на браузер, повторный register() вернёт её.
+  // register() существующую регистрацию не обновляет, а окнами SW не управляет — навигация его
+  // проверку тоже не запускает: после деплоя новый SW проверяем сами (update() — фоном, его сбой
+  // не мешает работать со старым).
   let registration: Promise<ServiceWorkerRegistration> | null = null;
   const swRegistration = (): Promise<ServiceWorkerRegistration> => {
     registration ??= navigator.serviceWorker
       .register(PUSH_SW_PATH, { scope: PUSH_SW_SCOPE })
-      .then(whenActive)
+      .then((reg) => {
+        reg.update().catch(() => undefined);
+        return whenActive(reg);
+      })
       .catch((error: unknown) => {
         registration = null;
         throw error;

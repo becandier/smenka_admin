@@ -50,7 +50,8 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(openNotification(asString(data.notification_id)));
 });
 
-// Заголовок, текст и tag — из data (одинаковый tag заменяет прежнее уведомление, backend.md P6).
+// Заголовок, текст и tag — из data (одинаковый tag заменяет прежнее уведомление, backend.md P6;
+// renotify — замена снова звучит и показывает баннер, а не обновляется молча, как в SW мобилки).
 const showPush = (data) => {
   const options = {
     body: asString(data.body),
@@ -59,7 +60,10 @@ const showPush = (data) => {
     data: { notification_id: asString(data.notification_id) },
   };
   const tag = asString(data.tag);
-  if (tag) options.tag = tag;
+  if (tag) {
+    options.tag = tag;
+    options.renotify = true;
+  }
   const createdAt = Date.parse(asString(data.created_at));
   if (!Number.isNaN(createdAt)) options.timestamp = createdAt;
   return self.registration.showNotification(asString(data.title) || 'Smenka', options);
