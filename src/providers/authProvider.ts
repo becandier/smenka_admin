@@ -3,6 +3,7 @@ import { API_BASE_URL, getAccessToken, getRefreshToken, setTokens, clearTokens }
 import { postJsonRaw } from './httpJson';
 import { fetchWithAuthRetry } from './tokenRefresh';
 import { getCurrentOrgId } from '../config';
+import { forgetPushSubscription } from '../push/firebase';
 import { logoutRequestBody } from '../push/model';
 import { clearPushDevice, getPushDevice } from '../push/storage';
 import {
@@ -207,16 +208,20 @@ export const authProvider: AuthProvider = {
   logout: async () => {
     const refresh = getRefreshToken();
     // Push этого браузера (web_push/admin.md §4): бэк удаляет устройство с этим токеном, если
-    // оно принадлежит пользователю refresh-токена. Сессия уже мертва (refresh нет) — сказать
-    // серверу нечего: следующий вход перенесёт устройство на новый аккаунт (upsert по токену).
+    // оно принадлежит пользователю refresh-токена.
     const pushDevice = getPushDevice();
+    let serverLoggedOut = false;
     if (refresh) {
       try {
         await post('/auth/logout', logoutRequestBody(refresh, pushDevice));
+        serverLoggedOut = true;
       } catch {
         // выход локально даже если бэк недоступен
       }
     }
+    // Сервер о выходе не узнал (сессия уже мертва или запрос не прошёл) — устройство осталось за
+    // этим аккаунтом: отписываем браузер от FCM, не задерживая выход.
+    if (pushDevice && !serverLoggedOut) void forgetPushSubscription().catch(() => undefined);
     // Разрешение браузера и флаг «выключено пользователем» не трогаем.
     clearPushDevice();
     clearTokens();

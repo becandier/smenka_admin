@@ -65,13 +65,47 @@ const showPush = (data) => {
   return self.registration.showNotification(asString(data.title) || 'Smenka', options);
 };
 
+// WebKit (Safari на macOS, любой браузер на iOS) требует показывать уведомление на каждый push:
+// push без показа он считает тихим и после нескольких таких отзывает подписку. SDK при видимой
+// вкладке показ пропускает, поэтому на WebKit при видимой вкладке показываем сами (колокольчик
+// при этом всё равно обновляется через onMessage). При скрытой показывает onBackgroundMessage, как
+// везде; если видимость сменилась между проверками, одинаковый tag не даст дубля. Правило то же,
+// что в SW мобилки (smenka_mobile/web/firebase-messaging-sw.js).
+const mustShowEveryPush = (userAgent) =>
+  /iPhone|iPad|iPod/.test(userAgent) ||
+  (/Macintosh/.test(userAgent) &&
+    /Safari\//.test(userAgent) &&
+    !/(Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS)\//.test(userAgent));
+
+// Видимое окно — тот же критерий, что у SDK (client.visibilityState).
+const hasVisibleWindow = async () => {
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  return windows.some((client) => client.visibilityState === 'visible');
+};
+
+const readPushData = (event) => {
+  try {
+    const payload = event.data ? event.data.json() : null;
+    return payload && payload.data ? payload.data : null;
+  } catch {
+    return null;
+  }
+};
+
+self.addEventListener('push', (event) => {
+  if (!mustShowEveryPush(self.navigator.userAgent)) return;
+  const data = readPushData(event);
+  if (!data) return;
+  event.waitUntil(hasVisibleWindow().then((visible) => (visible ? showPush(data) : undefined)));
+});
+
 importScripts(
   `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app-compat.js`,
   `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-messaging-compat.js`,
 );
 
 firebase.initializeApp(FIREBASE_CONFIG);
-// Видимую вкладку админки SDK обрабатывает сам: push не показывается, сообщение уходит странице
-// (onMessage → колокольчик сразу перечитывает счётчик). Сюда попадают сообщения, когда видимых
-// вкладок нет.
+// Видимую вкладку админки SDK обрабатывает сам: push не показывается (кроме WebKit, см. выше),
+// сообщение уходит странице (onMessage → колокольчик сразу перечитывает счётчик). Сюда попадают
+// сообщения, когда видимых вкладок нет.
 firebase.messaging().onBackgroundMessage((payload) => showPush(payload.data || {}));

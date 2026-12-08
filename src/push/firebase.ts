@@ -101,3 +101,12 @@ export const loadPushClient = (): Promise<PushClient | null> => {
   });
   return pushClient;
 };
+
+// Выход, о котором сервер не узнал (сессия уже мертва или POST /auth/logout не прошёл): устройство
+// на бэке осталось за прежним аккаунтом, и его push продолжили бы приходить в этот браузер.
+// Отписываем браузер от FCM: следующая отправка получит UNREGISTERED, и бэк удалит устройство.
+// Разрешение браузера не меняется; следующий вход зарегистрирует новый токен.
+export const forgetPushSubscription = async (): Promise<void> => {
+  const client = await loadPushClient();
+  await client?.deleteToken();
+};
