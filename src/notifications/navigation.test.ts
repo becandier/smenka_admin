@@ -128,7 +128,7 @@ describe('resolveNotificationTarget — другие типы', () => {
     expect(resolveNotificationTarget(n, profile, ORG_A)).toEqual({ kind: 'none' });
   });
 
-  it('shift_manual_changed → карточка смены (организация не указана — текущая)', () => {
+  it('shift_manual_changed → карточка смены (организация не указана, она у пользователя одна)', () => {
     const n = notification({ type: 'shift_manual_changed', payload: { shift_id: 'shift-9' } });
     expect(resolveNotificationTarget(n, admin, ORG_A)).toEqual({
       kind: 'navigate',
@@ -136,6 +136,26 @@ describe('resolveNotificationTarget — другие типы', () => {
       switchTo: null,
     });
   });
+
+  it('удалённая смена тоже открывается: карточка грузится с include_deleted=true', () => {
+    const n = notification({
+      type: 'shift_manual_changed',
+      payload: { shift_id: 'shift-9', action: 'deleted' },
+    });
+    expect(resolveNotificationTarget(n, admin, ORG_A)).toMatchObject({
+      kind: 'navigate',
+      path: '/org-shifts/shift-9/show',
+    });
+  });
+
+  it.each(['shift_manual_changed', 'payroll_adjustment_changed'])(
+    '%s без организации при нескольких организациях — без навигации (неоднозначно)',
+    (type) => {
+      const two = perms([org(ORG_A, 'Кофейня'), org(ORG_B, 'Пекарня')]);
+      const n = notification({ type, payload: { shift_id: 'shift-9', adjustment_id: 'x' } });
+      expect(resolveNotificationTarget(n, two, ORG_A)).toEqual({ kind: 'none' });
+    },
+  );
 
   it('payroll_adjustment_changed → реестр «Начисления»', () => {
     const n = notification({ type: 'payroll_adjustment_changed', payload: { adjustment_id: 'x' } });

@@ -78,7 +78,13 @@ export const resolveNotificationTarget = (
   const candidates = notificationCandidates(n);
   if (candidates.length === 0) return { kind: 'none' };
 
-  // Организация не указана (старые типы без organization_id) — считаем текущей.
+  // Организация не указана (shift_manual_changed, payroll_adjustment_changed: бэк не отдаёт
+  // organization_id). Считать её текущей безопасно, только если других организаций у
+  // пользователя нет, — иначе переход откроет экран не той организации.
+  if (!n.organization_id) {
+    const hasOtherOrgs = (permissions?.organizations ?? []).some((o) => o.id !== currentOrgId);
+    if (hasOtherOrgs) return { kind: 'none' };
+  }
   const targetOrgId = n.organization_id ?? currentOrgId;
   if (!targetOrgId) return { kind: 'none' };
 
