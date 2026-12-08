@@ -12,8 +12,10 @@ const pushRegistration = async (): Promise<ServiceWorkerRegistration | undefined
 // Отписка браузера от FCM под блокировкой push. SW нашего scope нет — push здесь не включали:
 // SDK не грузим (deleteToken без регистрации зарегистрировал бы SW сам), отписывать нечего.
 // Сбой deleteToken (сеть) — запись устройства остаётся с пометкой unsubscribe (device.ts).
-const unsubscribeBrowser = (): Promise<void> =>
+// onlyPending — повтор: под блокировкой отписка уже могла пройти (выход в этой же вкладке).
+const unsubscribeBrowser = ({ onlyPending }: { onlyPending: boolean }): Promise<void> =>
   withPushLock(async () => {
+    if (onlyPending && !getPushDevice()?.unsubscribe) return;
     const client = (await pushRegistration()) ? await loadPushClient() : null;
     await finishPushUnsubscribe({ client, record: pushDeviceRecord });
   });
@@ -39,12 +41,12 @@ export const beginPushLogout = (): PushDevice | null => {
 // и он удалит устройство сам. Разрешение браузера и флаг «выключено пользователем» не меняются.
 export const finishPushLogout = (): void => {
   void closePushNotifications().catch(() => undefined);
-  void unsubscribeBrowser().catch(() => undefined);
+  void unsubscribeBrowser({ onlyPending: false }).catch(() => undefined);
 };
 
 // Повтор отписки, которую не дописал прошлый выход: при открытии админки и после входа.
 // Регистрация следующего входа тоже начинает с неё (device.ts → registerPushDevice).
 export const retryPendingPushUnsubscribe = async (): Promise<void> => {
   if (!getPushDevice()?.unsubscribe) return;
-  await unsubscribeBrowser();
+  await unsubscribeBrowser({ onlyPending: true });
 };
