@@ -9,15 +9,14 @@ import { PushContext, type PushContextValue } from './context';
 import { disablePushDevice, registerPushDevice, type PushDeviceApi } from './device';
 import { loadPushClient, withPushLock, type PushClient } from './firebase';
 import {
-  REGISTRATION_RETRY_DELAYS_MS,
   isBannerSnoozed,
   isDeviceOf,
   parsePushConfig,
   pushErrorMessage,
-  registrationFailure,
   type PushDevice,
   type PushDisabledUsers,
 } from './model';
+import { createRegistrationRetry } from './retry';
 import {
   PUSH_STORAGE_KEYS,
   currentSessionUserId,
@@ -59,21 +58,6 @@ const sameLocalState = (a: LocalState, b: LocalState): boolean =>
   a.bannerSnoozed === b.bannerSnoozed &&
   JSON.stringify(a.device) === JSON.stringify(b.device) &&
   JSON.stringify(a.disabledUsers) === JSON.stringify(b.disabledUsers);
-
-// Повтор автоматической регистрации (model.ts → registrationFailure): номер следующей паузы из
-// REGISTRATION_RETRY_DELAYS_MS, запланированный повтор и запрет после 4xx.
-interface RetryState {
-  attempt: number;
-  timer: ReturnType<typeof setTimeout> | null;
-  blocked: boolean;
-}
-
-const resetRetry = (state: RetryState): void => {
-  if (state.timer) clearTimeout(state.timer);
-  state.timer = null;
-  state.attempt = 0;
-  state.blocked = false;
-};
 
 export const PushProvider = ({ children }: { children: ReactNode }) => {
   const dataProvider = useDataProvider();
@@ -190,50 +174,38 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
   // Сбой сети, 5xx или таймаут — повтор через 1, 5 и 15 минут и при возврате во вкладку; 4xx —
   // без повторов до перезагрузки или явного включения.
   const autoInFlight = useRef(false);
-  const retry = useRef<RetryState>({ attempt: 0, timer: null, blocked: false });
+  const [retry] = useState(createRegistrationRetry);
   const autoRegisterRef = useRef<() => void>(() => undefined);
   const autoRegisterAllowed = available && permission === 'granted' && !disabledByUser;
   const autoRegister = useCallback(() => {
-    const state = retry.current;
-    if (!autoRegisterAllowed || autoInFlight.current || state.blocked) return;
+    if (!autoRegisterAllowed || autoInFlight.current || retry.blocked) return;
     const last = lastRegisteredAt.current;
     if (last !== null && Date.now() - last < REREGISTER_AFTER_MS) return;
-    if (state.timer) clearTimeout(state.timer);
-    state.timer = null;
+    retry.cancel();
     autoInFlight.current = true;
     register(false)
       .then((done) => {
-        if (done) state.attempt = 0;
+        if (done) retry.succeeded();
       })
       .catch((error: unknown) => {
         console.warn('push: регистрация устройства не удалась', error);
-        const failure = registrationFailure(error);
-        if (failure === 'permanent') state.blocked = true;
-        if (failure !== 'retry') return;
-        const delay = REGISTRATION_RETRY_DELAYS_MS[state.attempt];
-        if (delay === undefined) return;
-        state.attempt += 1;
-        state.timer = setTimeout(() => {
-          state.timer = null;
-          autoRegisterRef.current();
-        }, delay);
+        retry.failed(error, () => autoRegisterRef.current());
       })
       .finally(() => {
         autoInFlight.current = false;
         syncLocal();
       });
-  }, [autoRegisterAllowed, register, syncLocal]);
+  }, [autoRegisterAllowed, register, syncLocal, retry]);
 
-  // Запланированный повтор вызывает актуальную версию autoRegister; таймер снимается при уходе.
+  // Запланированный повтор вызывает актуальную версию autoRegister. После размонтирования (выход)
+  // повтор не планируется и не выполняется, даже если регистрация завершится позже (push/retry.ts).
   useEffect(() => {
     autoRegisterRef.current = autoRegister;
   }, [autoRegister]);
   useEffect(() => {
-    const state = retry.current;
-    return () => {
-      if (state.timer) clearTimeout(state.timer);
-    };
-  }, []);
+    retry.attach();
+    return () => retry.detach();
+  }, [retry]);
 
   // Возврат во вкладку: разрешение могли поменять в настройках браузера, состояние — в другой
   // вкладке, давно открытая вкладка регистрируется повторно. Изменения из других вкладок — storage.
@@ -267,14 +239,14 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
       const next = await requested;
       setPermission(next);
       if (next !== 'granted') return;
-      if (await register(true)) resetRetry(retry.current);
+      if (await register(true)) retry.reset();
     } catch (error) {
       notify(pushErrorMessage(error, 'Не удалось включить push-уведомления'), { type: 'error' });
     } finally {
       syncLocal();
       setBusy(false);
     }
-  }, [register, notify, syncLocal]);
+  }, [register, notify, syncLocal, retry]);
 
   const disable = useCallback(async () => {
     if (!userId || !store) return;
