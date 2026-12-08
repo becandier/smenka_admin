@@ -12,6 +12,11 @@ import {
   parsePushDisabledUsers,
   parseStoredPushDevice,
   parseStoredTimestamp,
+  PushTimeoutError,
+  isDeviceOf,
+  isNotificationId,
+  jwtSubject,
+  withTimeout,
   pushDeviceBody,
   pushErrorMessage,
   pushOpenPath,
@@ -89,7 +94,7 @@ describe('registeredDeviceId', () => {
 
 describe('logoutRequestBody', () => {
   it('push_token — токен зарегистрированного устройства', () => {
-    expect(logoutRequestBody('refresh', { id: 'dev-1', token: 'tok' })).toEqual({
+    expect(logoutRequestBody('refresh', { id: 'dev-1', token: 'tok', owner: 'u1' })).toEqual({
       refresh_token: 'refresh',
       push_token: 'tok',
     });
@@ -101,8 +106,21 @@ describe('logoutRequestBody', () => {
 });
 
 describe('разбор localStorage', () => {
-  it('устройство: id и token обязательны', () => {
-    expect(parseStoredPushDevice('{"id":"d","token":"t"}')).toEqual({ id: 'd', token: 't' });
+  it('устройство: id, token и владелец обязательны, пометка отписки — только true', () => {
+    expect(parseStoredPushDevice('{"id":"d","token":"t","owner":"u1"}')).toEqual({
+      id: 'd',
+      token: 't',
+      owner: 'u1',
+    });
+    expect(parseStoredPushDevice('{"id":"d","token":"t","owner":"u1","unsubscribe":true}')).toEqual(
+      { id: 'd', token: 't', owner: 'u1', unsubscribe: true },
+    );
+    expect(parseStoredPushDevice('{"id":"d","token":"t","owner":"u1","unsubscribe":1}')).toEqual({
+      id: 'd',
+      token: 't',
+      owner: 'u1',
+    });
+    expect(parseStoredPushDevice('{"id":"d","token":"t"}')).toBeNull();
     expect(parseStoredPushDevice('{"id":"d"}')).toBeNull();
     expect(parseStoredPushDevice('{"id":"d","token":""}')).toBeNull();
     expect(parseStoredPushDevice('not json')).toBeNull();
@@ -229,5 +247,51 @@ describe('переключатель «Push-уведомления в этом �
     expect(
       pushToggleState({ ...ready, permission: 'granted', registered: true, disabledByUser: true }),
     ).toBe('off');
+  });
+});
+
+describe('сессия и устройство', () => {
+  const jwt = (payload: unknown) =>
+    `h.${btoa(JSON.stringify(payload)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}.s`;
+
+  it('jwtSubject — sub из payload access-токена (base64url без выравнивания)', () => {
+    expect(jwtSubject(jwt({ sub: '3f1c9a52-0b7e-4d3a-9c1e-5a6b7c8d9e0f', exp: 1 }))).toBe(
+      '3f1c9a52-0b7e-4d3a-9c1e-5a6b7c8d9e0f',
+    );
+    expect(jwtSubject(jwt({ sub: 'u?>' }))).toBe('u?>');
+    expect(jwtSubject(jwt({ exp: 1 }))).toBeNull();
+    expect(jwtSubject('not-a-jwt')).toBeNull();
+    expect(jwtSubject('h.%%%.s')).toBeNull();
+    expect(jwtSubject(null)).toBeNull();
+  });
+
+  it('isDeviceOf — своё устройство без пометки отписки', () => {
+    const device = { id: 'd', token: 't', owner: 'u1' };
+    expect(isDeviceOf(device, 'u1')).toBe(true);
+    expect(isDeviceOf(device, 'u2')).toBe(false);
+    expect(isDeviceOf(device, null)).toBe(false);
+    expect(isDeviceOf({ ...device, unsubscribe: true }, 'u1')).toBe(false);
+    expect(isDeviceOf(null, 'u1')).toBe(false);
+  });
+});
+
+describe('маршрут /push/:id', () => {
+  it('принимает только UUID', () => {
+    expect(isNotificationId('3f1c9a52-0b7e-4d3a-9c1e-5a6b7c8d9e0f')).toBe(true);
+    expect(isNotificationId('3F1C9A52-0B7E-4D3A-9C1E-5A6B7C8D9E0F')).toBe(true);
+    expect(isNotificationId('n-own')).toBe(false);
+    expect(isNotificationId('../users/me')).toBe(false);
+    expect(isNotificationId('')).toBe(false);
+    expect(isNotificationId(undefined)).toBe(false);
+  });
+});
+
+describe('таймаут операций push', () => {
+  it('withTimeout — результат, ошибка операции или PushTimeoutError', async () => {
+    await expect(withTimeout(Promise.resolve(1), 50, 'op')).resolves.toBe(1);
+    await expect(withTimeout(Promise.reject(new Error('boom')), 50, 'op')).rejects.toThrow('boom');
+    await expect(withTimeout(new Promise(() => undefined), 10, 'getToken')).rejects.toBeInstanceOf(
+      PushTimeoutError,
+    );
   });
 });

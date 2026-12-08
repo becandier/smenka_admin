@@ -63,10 +63,15 @@ export const pushDeviceBody = (token: string, userAgent: string): PushDeviceBody
 export const registeredDeviceId = (raw: unknown): string | null => nonEmptyString(asRecord(raw).id);
 
 // Устройство этого браузера, сохранённое после регистрации: id — для DELETE при выключении,
-// token — для push_token в POST /auth/logout.
+// token — для push_token в POST /auth/logout, owner — пользователь, на которого оно
+// зарегистрировано (id профиля = sub JWT). unsubscribe — выход не смог отписать браузер от FCM
+// (deleteToken упал): отписка повторяется при следующем открытии админки и перед регистрацией
+// следующего входа, а запись до тех пор не считается зарегистрированным устройством.
 export interface PushDevice {
   id: string;
   token: string;
+  owner: string;
+  unsubscribe?: true;
 }
 
 export const parseStoredPushDevice = (raw: string | null): PushDevice | null => {
@@ -80,8 +85,61 @@ export const parseStoredPushDevice = (raw: string | null): PushDevice | null => 
   const r = asRecord(parsed);
   const id = nonEmptyString(r.id);
   const token = nonEmptyString(r.token);
-  return id && token ? { id, token } : null;
+  const owner = nonEmptyString(r.owner);
+  if (!id || !token || !owner) return null;
+  return r.unsubscribe === true ? { id, token, owner, unsubscribe: true } : { id, token, owner };
 };
+
+// Устройство зарегистрировано на этого пользователя и не ждёт отписки.
+export const isDeviceOf = (device: PushDevice | null, userId: string | null): boolean =>
+  device !== null && userId !== null && device.owner === userId && !device.unsubscribe;
+
+// Пользователь сессии по access-токену в хранилище (sub JWT = id профиля, smenka_back
+// core/security.py). Подпись и срок не проверяются: значение нужно, чтобы сверить, что действие
+// с push выполняется для того, кто сейчас вошёл в этом браузере, а не для кэша прошлого входа.
+export const jwtSubject = (token: string | null): string | null => {
+  const payload = token?.split('.')[1];
+  if (!payload) return null;
+  try {
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+    const json = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='));
+    return nonEmptyString(asRecord(JSON.parse(json)).sub);
+  } catch {
+    return null;
+  }
+};
+
+// id уведомления в маршруте /push/:id — UUID (бэк отдаёт только их); иное — сразу в ленту.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isNotificationId = (value: string | undefined): value is string =>
+  value !== undefined && UUID_RE.test(value);
+
+// Операции с FCM и API под блокировкой push (getToken, deleteToken, POST и DELETE устройства)
+// ограничены по времени: зависший запрос не должен держать блокировку и переключатель вечно.
+// Сама операция не отменяется — по таймауту перестаём её ждать.
+export const PUSH_OP_TIMEOUT_MS = 20_000;
+
+export class PushTimeoutError extends Error {
+  constructor(operation: string) {
+    super(`Push: ${operation} не ответил вовремя`);
+    this.name = 'PushTimeoutError';
+  }
+}
+
+export const withTimeout = <T>(promise: Promise<T>, ms: number, operation: string): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new PushTimeoutError(operation)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+  });
 
 // Флаг «выключено пользователем» — по пользователю, правило для обоих клиентов (web_push/STATUS.md):
 // {"<userId>": true} в localStorage. Выход флаг не сбрасывает: выключение пользователем A не мешает

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { LoginForm, useLogin, useNotify } from 'react-admin';
+import { useQueryClient } from '@tanstack/react-query';
+import { LoginForm, useCheckAuth, useLogin, useNotify } from 'react-admin';
+import { useNavigate } from 'react-router-dom';
 import { Box, Card, CardContent, Divider, Stack } from '@mui/material';
 import AppleIcon from '@mui/icons-material/Apple';
 import { brand } from '../brand';
@@ -39,6 +41,25 @@ const APPLE_SCRIPT_SRC =
 export const LoginPage = () => {
   const login = useLogin();
   const notify = useNotify();
+  const checkAuth = useCheckAuth();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  // Как стандартный <Login> react-admin: уже вошедшего («Назад» на экран входа, старая вкладка)
+  // уводим в админку — вход поверх живой сессии путал бы аккаунты (push, кэш профиля).
+  useEffect(() => {
+    checkAuth({}, false).then(
+      () => void navigate('/'),
+      () => undefined,
+    );
+  }, [checkAuth, navigate]);
+
+  // Профиль прошлого входа не должен пережить вход: useLogin react-admin перечитывает права, но
+  // не getIdentity — сбрасываем его кэш, следующий вход загрузит профиль заново (push сверяет по
+  // нему владельца устройства и флаг «выключено»).
+  useEffect(() => {
+    queryClient.removeQueries({ queryKey: ['auth', 'getIdentity'] });
+  }, [queryClient]);
   // loading (конфиг): пока ответ не пришёл — кнопки не рендерим вовсе (не мигаем disabled→enabled).
   // Ошибка запроса ведёт себя так же, как «ещё грузится» (data остаётся null) — кнопки просто
   // не появляются, без отдельного тоста: это совпадает с духом ТЗ («фронты обязаны скрывать

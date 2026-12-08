@@ -1,11 +1,17 @@
 import { AuthProvider } from 'react-admin';
-import { API_BASE_URL, getAccessToken, getRefreshToken, setTokens, clearTokens } from '../config';
+import {
+  API_BASE_URL,
+  clearAccessToken,
+  clearTokens,
+  getAccessToken,
+  getRefreshToken,
+  setTokens,
+} from '../config';
 import { postJsonRaw } from './httpJson';
 import { fetchWithAuthRetry } from './tokenRefresh';
 import { getCurrentOrgId } from '../config';
-import { forgetPushSubscription } from '../push/firebase';
 import { logoutRequestBody } from '../push/model';
-import { clearPushDevice, getPushDevice } from '../push/storage';
+import { beginPushLogout, finishPushLogout, retryPendingPushUnsubscribe } from '../push/session';
 import {
   actionLevel,
   canAccessTarget,
@@ -170,6 +176,25 @@ const loadPermissionsCached = (): Promise<Permissions> => {
   return pending;
 };
 
+// Конец сессии этого браузера — logout и вход поверх ещё живой сессии (вошли под другим
+// аккаунтом из старой вкладки или «Назад» на экран входа): бэк узнаёт о выходе по refresh-токену
+// и удаляет устройство по push_token (web_push/admin.md §4), push этого браузера отписывается
+// (push/session.ts), токены стираются. Выход локально выполняется, даже если бэк недоступен.
+const endSession = async (): Promise<void> => {
+  const refresh = getRefreshToken();
+  const pushDevice = beginPushLogout();
+  if (refresh) {
+    try {
+      await post('/auth/logout', logoutRequestBody(refresh, pushDevice));
+    } catch {
+      // выход локально даже если бэк недоступен
+    }
+  }
+  finishPushLogout();
+  clearTokens();
+  permissionsCache = null;
+};
+
 export const authProvider: AuthProvider = {
   login: async (params: LoginParams) => {
     let data: any;
@@ -201,29 +226,15 @@ export const authProvider: AuthProvider = {
     if (!data?.access_token || !data?.refresh_token) {
       throw new Error('Ошибка авторизации: сервер не вернул токены');
     }
+    // Вход поверх живой сессии этого браузера — сначала она завершается, как при выходе: push
+    // прежнего аккаунта не должен остаться за браузером.
+    if (getAccessToken() || getRefreshToken()) await endSession();
     setTokens(data.access_token, data.refresh_token);
     permissionsCache = null;
+    void retryPendingPushUnsubscribe().catch(() => undefined);
   },
 
-  logout: async () => {
-    const refresh = getRefreshToken();
-    // Push этого браузера (web_push/admin.md §4): бэк удаляет устройство с этим токеном, если
-    // оно принадлежит пользователю refresh-токена.
-    if (refresh) {
-      try {
-        await post('/auth/logout', logoutRequestBody(refresh, getPushDevice()));
-      } catch {
-        // выход локально даже если бэк недоступен
-      }
-    }
-    // При любом выходе устройство стирается локально, а браузер отписывается от FCM — фоном, не
-    // задерживая выход (push/firebase.ts). Разрешение браузера и флаг «выключено пользователем»
-    // не трогаем.
-    clearPushDevice();
-    void forgetPushSubscription().catch(() => undefined);
-    clearTokens();
-    permissionsCache = null;
-  },
+  logout: endSession,
 
   checkAuth: () =>
     getAccessToken() ? Promise.resolve() : Promise.reject(new Error('Не авторизован')),
@@ -234,7 +245,8 @@ export const authProvider: AuthProvider = {
     // (single-flight refresh, см. tokenRefresh.ts) и провалился — сессия реально мертва.
     // Успешный silent refresh до checkError не доходит вообще (исходный запрос уже отработал).
     if (status === 401) {
-      clearTokens();
+      // Refresh остаётся до logout, который react-admin вызовет следом (config.ts → clearAccessToken).
+      clearAccessToken();
       return Promise.reject(new Error('Сессия истекла'));
     }
     // 403 — нет прав на конкретное действие; не разлогиниваем.
@@ -256,7 +268,7 @@ export const authProvider: AuthProvider = {
       // Сеть/5xx сессию не трогаем: пробрасываем как есть, checkError на не-401 резолвится
       // без ложного логаута, а Dashboard покажет ошибку вместо вечного спиннера.
       const status = (error as { status?: number })?.status;
-      if (status === 401) clearTokens();
+      if (status === 401) clearAccessToken();
       throw error;
     }
   },

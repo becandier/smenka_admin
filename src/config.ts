@@ -51,6 +51,11 @@ export const setTokens = (access: string, refresh: string): void => {
   localStorage.setItem(REFRESH_KEY, refresh);
 };
 
+// Сессия умерла (401 после неудачного тихого refresh): access стираем — checkAuth отправит на
+// вход, — а refresh оставляем до logout: он передаёт его с push_token в POST /auth/logout, и бэк
+// находит пользователя даже по отозванному refresh-токену и удаляет устройство этого браузера.
+export const clearAccessToken = (): void => localStorage.removeItem(ACCESS_KEY);
+
 export const clearTokens = (): void => {
   localStorage.removeItem(ACCESS_KEY);
   localStorage.removeItem(REFRESH_KEY);

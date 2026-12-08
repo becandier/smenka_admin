@@ -10,12 +10,15 @@ import { disablePushDevice, registerPushDevice, type PushDeviceApi } from './dev
 import { loadPushClient, withPushLock, type PushClient } from './firebase';
 import {
   isBannerSnoozed,
+  isDeviceOf,
   parsePushConfig,
   pushErrorMessage,
+  type PushDevice,
   type PushDisabledUsers,
 } from './model';
 import {
   PUSH_STORAGE_KEYS,
+  currentSessionUserId,
   getBannerDismissedAt,
   getPushDevice,
   getPushDisabledUsers,
@@ -37,7 +40,7 @@ const readPermission = (): NotificationPermission =>
   'Notification' in window ? Notification.permission : 'denied';
 
 interface LocalState {
-  registered: boolean;
+  device: PushDevice | null;
   disabledUsers: PushDisabledUsers;
   bannerSnoozed: boolean;
 }
@@ -45,21 +48,23 @@ interface LocalState {
 // Срок отсрочки плашки считается при чтении (а не при рендере): при старте, по «Не сейчас»,
 // при возврате во вкладку и при изменении в другой вкладке.
 const readLocalState = (): LocalState => ({
-  registered: getPushDevice() !== null,
+  device: getPushDevice(),
   disabledUsers: getPushDisabledUsers(),
   bannerSnoozed: isBannerSnoozed(getBannerDismissedAt(), Date.now()),
 });
 
 const sameLocalState = (a: LocalState, b: LocalState): boolean =>
-  a.registered === b.registered &&
   a.bannerSnoozed === b.bannerSnoozed &&
+  JSON.stringify(a.device) === JSON.stringify(b.device) &&
   JSON.stringify(a.disabledUsers) === JSON.stringify(b.disabledUsers);
 
 export const PushProvider = ({ children }: { children: ReactNode }) => {
   const dataProvider = useDataProvider();
   const notify = useNotify();
   const canPush = browserCanPush();
-  // Пользователь — id профиля (getIdentity → GET /users/me): флаг «выключено» хранится по нему.
+  // Пользователь — id профиля (getIdentity → GET /users/me): флаг «выключено» и владелец
+  // устройства — по нему. Перед каждым шагом с сетью device.ts сверяет его с тем, кто вошёл по
+  // токенам в хранилище (кэш профиля мог остаться от прошлого входа).
   const { identity } = useGetIdentity();
   const userId = identity?.id ? String(identity.id) : null;
   const store = useMemo(() => (userId ? pushDeviceStoreFor(userId) : null), [userId]);
@@ -115,6 +120,7 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
   }, []);
   // Пока пользователь неизвестен, push недоступен (available), поэтому false здесь ни на что не влияет.
   const disabledByUser = userId !== null && local.disabledUsers[userId] === true;
+  const registered = isDeviceOf(local.device, userId);
 
   // Разрешение меняют в настройках сайта, не уходя со страницы: Permissions API сообщает об этом
   // сразу (где поддерживается), остальные браузеры — при возврате во вкладку (onVisibility ниже).
@@ -141,8 +147,8 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
   // и переносит устройство при смене аккаунта.
   const lastRegisteredAt = useRef<number | null>(null);
   const register = useCallback(
-    async (explicit: boolean) => {
-      if (!client || !vapidKey || !store) return;
+    async (explicit: boolean): Promise<boolean> => {
+      if (!client || !vapidKey || !userId || !store) return false;
       const done = await withPushLock(() =>
         registerPushDevice({
           client,
@@ -151,11 +157,14 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
           store,
           userAgent: navigator.userAgent,
           explicit,
+          userId,
+          sessionUserId: currentSessionUserId,
         }),
       );
       if (done) lastRegisteredAt.current = Date.now();
+      return done;
     },
-    [client, vapidKey, api, store],
+    [client, vapidKey, api, userId, store],
   );
 
   // Автоматическая регистрация (mobile.md §5): при открытии админки после входа и при возврате
@@ -218,10 +227,12 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
   }, [register, notify, syncLocal]);
 
   const disable = useCallback(async () => {
-    if (!store) return;
+    if (!userId || !store) return;
     setBusy(true);
     try {
-      await withPushLock(() => disablePushDevice({ client, api, store }));
+      await withPushLock(() =>
+        disablePushDevice({ client, api, store, userId, sessionUserId: currentSessionUserId }),
+      );
       lastRegisteredAt.current = null;
     } catch (error) {
       notify(pushErrorMessage(error, 'Не удалось выключить push-уведомления'), { type: 'error' });
@@ -229,7 +240,7 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
       syncLocal();
       setBusy(false);
     }
-  }, [client, api, store, notify, syncLocal]);
+  }, [client, api, userId, store, notify, syncLocal]);
 
   const dismissBanner = useCallback(() => {
     setBannerDismissedAt(Date.now());
@@ -240,7 +251,7 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
     () => ({
       available,
       permission,
-      registered: local.registered,
+      registered,
       disabledByUser,
       bannerSnoozed: local.bannerSnoozed,
       busy,
@@ -248,7 +259,17 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
       disable,
       dismissBanner,
     }),
-    [available, permission, local, disabledByUser, busy, enable, disable, dismissBanner],
+    [
+      available,
+      permission,
+      registered,
+      disabledByUser,
+      local.bannerSnoozed,
+      busy,
+      enable,
+      disable,
+      dismissBanner,
+    ],
   );
 
   return <PushContext.Provider value={value}>{children}</PushContext.Provider>;

@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { NETWORK_ERROR_CODE } from '../utils/networkError';
-import { disablePushDevice, registerPushDevice, type PushDeviceStore } from './device';
+import {
+  disablePushDevice,
+  finishPushUnsubscribe,
+  registerPushDevice,
+  type PushDeviceStore,
+} from './device';
 import type { PushClient } from './firebase';
-import type { PushDevice } from './model';
+import { PushTimeoutError, type PushDevice } from './model';
 
 class FakeHttpError extends Error {
   constructor(
@@ -45,19 +50,30 @@ const fakeApi = () => ({
   deletePushDevice: vi.fn().mockResolvedValue(null),
 });
 
+// Сессия по токенам в хранилище: по умолчанию вошёл тот же u1, для кого операция.
+const session = { userId: 'u1', sessionUserId: () => 'u1' as string | null };
+
+const own: PushDevice = { id: 'dev-1', token: 'fcm-token', owner: 'u1' };
+
+const registerArgs = (overrides: Partial<Parameters<typeof registerPushDevice>[0]> = {}) => ({
+  client: fakeClient(),
+  vapidKey: 'BKey',
+  api: fakeApi(),
+  store: memoryStore(),
+  userAgent: '',
+  explicit: false,
+  ...session,
+  ...overrides,
+});
+
 describe('registerPushDevice', () => {
-  it('getToken с VAPID-ключом с бэка → POST /push/devices → устройство сохранено', async () => {
+  it('getToken с VAPID-ключом с бэка → POST /push/devices → устройство сохранено за пользователем', async () => {
     const client = fakeClient();
     const api = fakeApi();
     const store = memoryStore();
-    const done = await registerPushDevice({
-      client,
-      vapidKey: 'BKey',
-      api,
-      store,
-      userAgent: 'Chrome',
-      explicit: false,
-    });
+    const done = await registerPushDevice(
+      registerArgs({ client, api, store, userAgent: 'Chrome' }),
+    );
     expect(done).toBe(true);
     expect(client.getToken).toHaveBeenCalledWith('BKey');
     expect(api.registerPushDevice).toHaveBeenCalledWith({
@@ -66,21 +82,14 @@ describe('registerPushDevice', () => {
       platform: 'web',
       user_agent: 'Chrome',
     });
-    expect(store.state.device).toEqual({ id: 'dev-1', token: 'fcm-token' });
+    expect(store.state.device).toEqual(own);
   });
 
   it('автоматическая регистрация не выполняется, если пользователь выключил push', async () => {
     const client = fakeClient();
     const api = fakeApi();
     const store = memoryStore({ disabled: true });
-    const done = await registerPushDevice({
-      client,
-      vapidKey: 'BKey',
-      api,
-      store,
-      userAgent: '',
-      explicit: false,
-    });
+    const done = await registerPushDevice(registerArgs({ client, api, store }));
     expect(done).toBe(false);
     expect(client.getToken).not.toHaveBeenCalled();
     expect(api.registerPushDevice).not.toHaveBeenCalled();
@@ -89,30 +98,16 @@ describe('registerPushDevice', () => {
 
   it('явное включение регистрирует и снимает флаг «выключено пользователем»', async () => {
     const store = memoryStore({ disabled: true });
-    const done = await registerPushDevice({
-      client: fakeClient(),
-      vapidKey: 'BKey',
-      api: fakeApi(),
-      store,
-      userAgent: '',
-      explicit: true,
-    });
+    const done = await registerPushDevice(registerArgs({ store, explicit: true }));
     expect(done).toBe(true);
-    expect(store.state).toEqual({ device: { id: 'dev-1', token: 'fcm-token' }, disabled: false });
+    expect(store.state).toEqual({ device: own, disabled: false });
   });
 
   it('ответ без id или ошибка API — устройство не сохраняется, флаг не снимается', async () => {
     const api = fakeApi();
     api.registerPushDevice.mockResolvedValueOnce({});
     const store = memoryStore({ disabled: true });
-    const args = {
-      client: fakeClient(),
-      vapidKey: 'BKey',
-      api,
-      store,
-      userAgent: '',
-      explicit: true,
-    };
+    const args = registerArgs({ api, store, explicit: true });
     await expect(registerPushDevice(args)).rejects.toThrow();
     api.registerPushDevice.mockRejectedValueOnce(
       new FakeHttpError('Нет связи', 0, { code: NETWORK_ERROR_CODE }),
@@ -120,16 +115,105 @@ describe('registerPushDevice', () => {
     await expect(registerPushDevice(args)).rejects.toThrow('Нет связи');
     expect(store.state).toEqual({ device: null, disabled: true });
   });
+
+  it('вошёл другой пользователь или токенов нет — ничего не делает', async () => {
+    for (const sessionUserId of [() => 'u2', () => null]) {
+      const client = fakeClient();
+      const api = fakeApi();
+      const store = memoryStore();
+      const done = await registerPushDevice(
+        registerArgs({ client, api, store, explicit: true, sessionUserId }),
+      );
+      expect(done).toBe(false);
+      expect(client.getToken).not.toHaveBeenCalled();
+      expect(api.registerPushDevice).not.toHaveBeenCalled();
+      expect(store.state.device).toBeNull();
+    }
+  });
+
+  it('сессия сменилась, пока шёл getToken, — POST не отправляется', async () => {
+    let current: string | null = 'u1';
+    const client = fakeClient();
+    client.getToken.mockImplementationOnce(() => {
+      current = 'u2';
+      return Promise.resolve('fcm-token');
+    });
+    const api = fakeApi();
+    const store = memoryStore();
+    const done = await registerPushDevice(
+      registerArgs({ client, api, store, sessionUserId: () => current }),
+    );
+    expect(done).toBe(false);
+    expect(api.registerPushDevice).not.toHaveBeenCalled();
+    expect(store.state.device).toBeNull();
+  });
+
+  it('сессия сменилась, пока шёл POST, — запись не сохраняется', async () => {
+    let current: string | null = 'u1';
+    const api = fakeApi();
+    api.registerPushDevice.mockImplementationOnce(() => {
+      current = null;
+      return Promise.resolve({ id: 'dev-1' });
+    });
+    const store = memoryStore();
+    const done = await registerPushDevice(
+      registerArgs({ api, store, sessionUserId: () => current }),
+    );
+    expect(done).toBe(false);
+    expect(store.state.device).toBeNull();
+  });
+
+  it('запись ждёт отписки после выхода — сначала deleteToken, потом новая регистрация', async () => {
+    const client = fakeClient();
+    const order: string[] = [];
+    client.deleteToken.mockImplementationOnce(() => {
+      order.push('deleteToken');
+      return Promise.resolve();
+    });
+    client.getToken.mockImplementationOnce(() => {
+      order.push('getToken');
+      return Promise.resolve('new-token');
+    });
+    const store = memoryStore({ device: { ...own, owner: 'u0', unsubscribe: true } });
+    const done = await registerPushDevice(registerArgs({ client, store }));
+    expect(done).toBe(true);
+    expect(order).toEqual(['deleteToken', 'getToken']);
+    expect(store.state.device).toEqual({ id: 'dev-1', token: 'new-token', owner: 'u1' });
+  });
+
+  it('отписка прошлого выхода снова не удалась — регистрации нет, пометка остаётся', async () => {
+    const client = fakeClient();
+    client.deleteToken.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const pending: PushDevice = { ...own, owner: 'u0', unsubscribe: true };
+    const store = memoryStore({ device: pending });
+    await expect(registerPushDevice(registerArgs({ client, store }))).rejects.toThrow();
+    expect(client.getToken).not.toHaveBeenCalled();
+    expect(store.state.device).toEqual(pending);
+  });
+
+  it('зависший getToken отпускает блокировку по таймауту', async () => {
+    const client = fakeClient();
+    client.getToken.mockReturnValueOnce(new Promise<string>(() => undefined));
+    await expect(
+      registerPushDevice(registerArgs({ client, timeoutMs: 10 })),
+    ).rejects.toBeInstanceOf(PushTimeoutError);
+  });
 });
 
 describe('disablePushDevice', () => {
-  const device = { id: 'dev-1', token: 'fcm-token' };
+  const disableArgs = (store: PushDeviceStore, overrides = {}) => ({
+    client: fakeClient(),
+    api: fakeApi(),
+    store,
+    ...session,
+    ...overrides,
+  });
 
   it('DELETE /push/devices/{id} → флаг → устройство стёрто → deleteToken', async () => {
     const client = fakeClient();
     const api = fakeApi();
-    const store = memoryStore({ device });
-    await disablePushDevice({ client, api, store });
+    const store = memoryStore({ device: own });
+    expect(await disablePushDevice(disableArgs(store, { client, api }))).toBe(true);
     expect(api.deletePushDevice).toHaveBeenCalledWith('dev-1');
     expect(client.deleteToken).toHaveBeenCalled();
     expect(store.state).toEqual({ device: null, disabled: true });
@@ -140,8 +224,8 @@ describe('disablePushDevice', () => {
     api.deletePushDevice.mockRejectedValueOnce(
       new FakeHttpError('Не найдено', 404, { code: 'PUSH_DEVICE_NOT_FOUND' }),
     );
-    const store = memoryStore({ device });
-    await disablePushDevice({ client: fakeClient(), api, store });
+    const store = memoryStore({ device: own });
+    await disablePushDevice(disableArgs(store, { api }));
     expect(store.state).toEqual({ device: null, disabled: true });
   });
 
@@ -151,17 +235,19 @@ describe('disablePushDevice', () => {
     api.deletePushDevice.mockRejectedValueOnce(
       new FakeHttpError('Нет связи', 0, { code: NETWORK_ERROR_CODE }),
     );
-    const store = memoryStore({ device });
-    await expect(disablePushDevice({ client, api, store })).rejects.toThrow('Нет связи');
+    const store = memoryStore({ device: own });
+    await expect(disablePushDevice(disableArgs(store, { client, api }))).rejects.toThrow(
+      'Нет связи',
+    );
     expect(client.deleteToken).not.toHaveBeenCalled();
-    expect(store.state).toEqual({ device, disabled: false });
+    expect(store.state).toEqual({ device: own, disabled: false });
   });
 
   it('сбой deleteToken не мешает выключению: на бэке устройства уже нет', async () => {
     const client = fakeClient();
     client.deleteToken.mockRejectedValueOnce(new Error('messaging/token-unsubscribe-failed'));
-    const store = memoryStore({ device });
-    await disablePushDevice({ client, api: fakeApi(), store });
+    const store = memoryStore({ device: own });
+    await disablePushDevice(disableArgs(store, { client }));
     expect(store.state).toEqual({ device: null, disabled: true });
   });
 
@@ -169,9 +255,80 @@ describe('disablePushDevice', () => {
     const client = fakeClient();
     const api = fakeApi();
     const store = memoryStore();
-    await disablePushDevice({ client, api, store });
+    await disablePushDevice(disableArgs(store, { client, api }));
     expect(api.deletePushDevice).not.toHaveBeenCalled();
     expect(client.deleteToken).toHaveBeenCalled();
     expect(store.state.disabled).toBe(true);
+  });
+
+  it('устройство другого пользователя — DELETE не шлём (бэк ответил бы 404), запись стираем', async () => {
+    const api = fakeApi();
+    const store = memoryStore({ device: { ...own, owner: 'u0' } });
+    await disablePushDevice(disableArgs(store, { api }));
+    expect(api.deletePushDevice).not.toHaveBeenCalled();
+    expect(store.state).toEqual({ device: null, disabled: true });
+  });
+
+  it('вошёл другой пользователь или токенов нет — ничего не делает', async () => {
+    const client = fakeClient();
+    const api = fakeApi();
+    const store = memoryStore({ device: own });
+    const done = await disablePushDevice(
+      disableArgs(store, { client, api, sessionUserId: () => 'u2' }),
+    );
+    expect(done).toBe(false);
+    expect(api.deletePushDevice).not.toHaveBeenCalled();
+    expect(client.deleteToken).not.toHaveBeenCalled();
+    expect(store.state).toEqual({ device: own, disabled: false });
+  });
+});
+
+describe('finishPushUnsubscribe (выход)', () => {
+  const pending: PushDevice = { ...own, unsubscribe: true };
+
+  it('deleteToken прошёл — запись с пометкой стёрта', async () => {
+    const client = fakeClient();
+    const store = memoryStore({ device: pending });
+    await finishPushUnsubscribe({ client, record: store });
+    expect(client.deleteToken).toHaveBeenCalled();
+    expect(store.state.device).toBeNull();
+  });
+
+  it('deleteToken упал (сеть) — запись остаётся с владельцем и пометкой для повтора', async () => {
+    const client = fakeClient();
+    client.deleteToken.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const store = memoryStore({ device: pending });
+    await expect(finishPushUnsubscribe({ client, record: store })).rejects.toThrow();
+    expect(store.state.device).toEqual(pending);
+  });
+
+  it('зависший deleteToken — таймаут, запись остаётся', async () => {
+    const client = fakeClient();
+    client.deleteToken.mockReturnValueOnce(new Promise<void>(() => undefined));
+    const store = memoryStore({ device: pending });
+    await expect(
+      finishPushUnsubscribe({ client, record: store, timeoutMs: 10 }),
+    ).rejects.toBeInstanceOf(PushTimeoutError);
+    expect(store.state.device).toEqual(pending);
+  });
+
+  it('SW push нет (client null) — отписывать нечего, запись стёрта', async () => {
+    const store = memoryStore({ device: pending });
+    await finishPushUnsubscribe({ client: null, record: store });
+    expect(store.state.device).toBeNull();
+  });
+
+  it('запись без пометки — живая регистрация следующего входа: токен и запись не трогаются', async () => {
+    const client = fakeClient();
+    const store = memoryStore({ device: own });
+    await finishPushUnsubscribe({ client, record: store });
+    expect(client.deleteToken).not.toHaveBeenCalled();
+    expect(store.state.device).toEqual(own);
+  });
+
+  it('записи нет — выход всё равно отписывает браузер', async () => {
+    const client = fakeClient();
+    await finishPushUnsubscribe({ client, record: memoryStore() });
+    expect(client.deleteToken).toHaveBeenCalled();
   });
 });

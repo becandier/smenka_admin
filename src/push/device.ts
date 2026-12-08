@@ -1,11 +1,19 @@
-// Регистрация и выключение push этого браузера (web_push/admin.md §4–5, правила — mobile.md §5,
-// §7) без React: API, FCM-клиент и хранилище передаются явно, логику проверяет device.test.ts.
-// PushProvider вызывает обе функции под общей блокировкой Web Locks.
+// Регистрация, выключение и отписка push этого браузера (web_push/admin.md §4–5, правила —
+// mobile.md §5, §7) без React: API, FCM-клиент и хранилище передаются явно, логику проверяет
+// device.test.ts. Все функции вызываются под общей блокировкой Web Locks (push/firebase.ts →
+// withPushLock), поэтому шаги одной операции не перемешиваются с другой вкладкой.
+//
+// Сессия: перед каждым шагом с сетью регистрация и выключение сверяют пользователя, для которого
+// они запущены, с тем, кто вошёл сейчас по токенам в хранилище (sessionUserId), — не с кэшем
+// профиля. Пользователь другой или токенов нет (вышли, вошли под другим аккаунтом в другой
+// вкладке) — операция молча прекращается. Отписку при выходе сверять не с чем: сессии уже нет.
 import type { PushClient } from './firebase';
 import {
+  PUSH_OP_TIMEOUT_MS,
   apiErrorCode,
   pushDeviceBody,
   registeredDeviceId,
+  withTimeout,
   type PushDevice,
   type PushDeviceBody,
 } from './model';
@@ -15,19 +23,52 @@ export interface PushDeviceApi {
   deletePushDevice: (deviceId: string) => Promise<unknown>;
 }
 
-// Локальное состояние; флаг «выключено» — текущего пользователя (push/storage.ts → pushDeviceStoreFor).
-export interface PushDeviceStore {
+// Запись устройства этого браузера (push/storage.ts → pushDeviceRecord).
+export interface PushDeviceRecord {
   getDevice: () => PushDevice | null;
   setDevice: (device: PushDevice) => void;
   clearDevice: () => void;
+}
+
+// Запись устройства и флаг «выключено» пользователя userId (push/storage.ts → pushDeviceStoreFor).
+export interface PushDeviceStore extends PushDeviceRecord {
   isDisabledByUser: () => boolean;
   setDisabledByUser: (disabled: boolean) => void;
 }
 
-// getToken → POST /push/devices {token, app: admin, platform: web} → сохранить {id, token}.
+interface SessionArgs {
+  // Для кого операция: id профиля пользователя, открывшего админку.
+  userId: string;
+  // Кто вошёл сейчас: sub access-токена в хранилище; null — токенов нет.
+  sessionUserId: () => string | null;
+  timeoutMs?: number;
+}
+
+// Отписка браузера от FCM после выхода (и перед регистрацией, если прошлый выход её не дописал:
+// иначе getToken вернул бы тот же токен, и устройство прежнего владельца перешло бы к новому без
+// его ведома). Сбой — исключение, запись остаётся с пометкой unsubscribe для повтора. Запись без
+// пометки — живая регистрация следующего входа: её токен не трогаем.
+export const finishPushUnsubscribe = async ({
+  client,
+  record,
+  timeoutMs = PUSH_OP_TIMEOUT_MS,
+}: {
+  // null — SW нашего scope нет или FCM не поддерживается: подписки нет, отписывать нечего.
+  client: PushClient | null;
+  record: PushDeviceRecord;
+  timeoutMs?: number;
+}): Promise<void> => {
+  const device = record.getDevice();
+  if (device && !device.unsubscribe) return;
+  if (client) await withTimeout(client.deleteToken(), timeoutMs, 'deleteToken');
+  if (device) record.clearDevice();
+};
+
+// getToken → POST /push/devices {token, app: admin, platform: web} → сохранить {id, token, owner}.
 // Автоматическая регистрация (explicit: false) не выполняется, если пользователь выключил push:
 // флаг перечитывается здесь, под блокировкой, — регистрация, ждавшая выключения в другой вкладке,
-// не отменит его. Явное включение снимает флаг. true — устройство зарегистрировано.
+// не отменит его. Явное включение снимает флаг. true — устройство зарегистрировано, false —
+// регистрация не нужна или сессия сменилась.
 export const registerPushDevice = async ({
   client,
   vapidKey,
@@ -35,7 +76,10 @@ export const registerPushDevice = async ({
   store,
   userAgent,
   explicit,
-}: {
+  userId,
+  sessionUserId,
+  timeoutMs = PUSH_OP_TIMEOUT_MS,
+}: SessionArgs & {
   client: PushClient;
   vapidKey: string;
   api: PushDeviceApi;
@@ -43,11 +87,26 @@ export const registerPushDevice = async ({
   userAgent: string;
   explicit: boolean;
 }): Promise<boolean> => {
+  const current = () => sessionUserId() === userId;
+  if (!current()) return false;
   if (!explicit && store.isDisabledByUser()) return false;
-  const token = await client.getToken(vapidKey);
-  const id = registeredDeviceId(await api.registerPushDevice(pushDeviceBody(token, userAgent)));
+  if (store.getDevice()?.unsubscribe) {
+    await finishPushUnsubscribe({ client, record: store, timeoutMs });
+    if (!current()) return false;
+  }
+  const token = await withTimeout(client.getToken(vapidKey), timeoutMs, 'getToken');
+  if (!current()) return false;
+  const response = await withTimeout(
+    api.registerPushDevice(pushDeviceBody(token, userAgent)),
+    timeoutMs,
+    'POST /push/devices',
+  );
+  const id = registeredDeviceId(response);
   if (!id) throw new Error('Сервер не вернул id устройства');
-  store.setDevice({ id, token });
+  // POST ушёл уже с токенами другого входа — устройство на бэке у того, кто вошёл; запись не
+  // сохраняем, его регистрация сохранит свою.
+  if (!current()) return false;
+  store.setDevice({ id, token, owner: userId });
   store.setDisabledByUser(false);
   return true;
 };
@@ -56,25 +115,33 @@ export const registerPushDevice = async ({
 // стереть устройство → deleteToken(). Устройство уже удалено на бэке (404 PUSH_DEVICE_NOT_FOUND,
 // например после UNREGISTERED от FCM) — цель достигнута. Другая ошибка API пробрасывается, а
 // локальное состояние не меняется: переключатель остаётся включённым. Сбой deleteToken не
-// критичен — на бэке устройства уже нет.
+// критичен — на бэке устройства уже нет; запись, ждущая отписки после выхода, при этом остаётся.
+// false — сессия сменилась, ничего не сделано.
 export const disablePushDevice = async ({
   client,
   api,
   store,
-}: {
+  userId,
+  sessionUserId,
+  timeoutMs = PUSH_OP_TIMEOUT_MS,
+}: SessionArgs & {
   client: PushClient | null;
   api: PushDeviceApi;
   store: PushDeviceStore;
-}): Promise<void> => {
+}): Promise<boolean> => {
+  const current = () => sessionUserId() === userId;
+  if (!current()) return false;
   const device = store.getDevice();
-  if (device) {
+  if (device && device.owner === userId && !device.unsubscribe) {
     try {
-      await api.deletePushDevice(device.id);
+      await withTimeout(api.deletePushDevice(device.id), timeoutMs, 'DELETE /push/devices');
     } catch (error) {
       if (apiErrorCode(error) !== 'PUSH_DEVICE_NOT_FOUND') throw error;
     }
   }
   store.setDisabledByUser(true);
-  store.clearDevice();
-  await client?.deleteToken().catch(() => undefined);
+  if (device && !device.unsubscribe) store.clearDevice();
+  if (!current()) return true;
+  await finishPushUnsubscribe({ client, record: store, timeoutMs }).catch(() => undefined);
+  return true;
 };
