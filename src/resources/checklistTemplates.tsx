@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState, type MouseEvent } from 'react';
 import { useParams, Link as RouterLink } from 'react-router-dom';
 import {
   List,
-  TextField,
   BooleanField,
   NumberField,
   FunctionField,
@@ -51,6 +50,7 @@ import {
   TableCell,
   TableRow,
   TextField as MuiTextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
@@ -59,6 +59,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
 import AddIcon from '@mui/icons-material/Add';
 import PhotoCameraOutlinedIcon from '@mui/icons-material/PhotoCameraOutlined';
+import NotificationsNoneIcon from '@mui/icons-material/NotificationsNone';
 import {
   checklistLocationErrorMessage,
   PHOTO_REQUIREMENT_CHOICES,
@@ -71,6 +72,19 @@ import { OrganizationTimeText } from '../components/TimeText';
 import { splitScheduleAssignments } from './checklistSchedule';
 import { ViewModeAlert } from '../components/ViewModeAlert';
 import { ColumnsDatagrid, TableColumns, TableColumnsButton } from '../tableColumns/TableColumns';
+import {
+  canSubmitRules,
+  notificationRuleErrorMessage,
+  rowErrorsFromApiError,
+  rulesToApi,
+  templateRulesCount,
+  type RuleDraft,
+} from './checklistNotificationRules';
+import {
+  NotificationRulesCard,
+  NotificationRulesEditor,
+  TemplateNotificationRules,
+} from './checklistNotificationRulesBlock';
 
 const typeChoices = [
   { id: 'shift_start', name: 'Начало смены' },
@@ -187,9 +201,36 @@ const ChecklistTemplateListActions = () => {
   );
 };
 
+// Название + индикатор «🔔 N» у шаблонов с правилами уведомлений (checklist_notifications).
+// Индикатор — пометка рядом с названием, а не отдельный, почти всегда пустой столбец.
+const TemplateNameCell = ({ record }: { record: RaRecord }) => {
+  const rulesCount = templateRulesCount(record);
+  return (
+    <Stack direction="row" spacing={1} alignItems="center">
+      <span>{String(record.name ?? '')}</span>
+      {rulesCount > 0 && (
+        <Tooltip title={`Уведомлений: ${rulesCount}`}>
+          <Chip
+            size="small"
+            variant="outlined"
+            icon={<NotificationsNoneIcon />}
+            label={rulesCount}
+            aria-label={`Уведомлений: ${rulesCount}`}
+          />
+        </Tooltip>
+      )}
+    </Stack>
+  );
+};
+
 // Столбцы списка (table_column_settings): key — идентификатор столбца, без key — служебный.
 const templateFields = [
-  <TextField key="name" source="name" label="Название" />,
+  <FunctionField
+    key="name"
+    source="name"
+    label="Название"
+    render={(record: RaRecord) => <TemplateNameCell record={record} />}
+  />,
   <SelectField key="type" source="type" label="Тип" choices={typeChoices} />,
   <BooleanField key="is_required" source="is_required" label="Обязательный" />,
   <NumberField key="items_count" source="items_count" label="Пунктов" />,
@@ -224,10 +265,24 @@ export const ChecklistTemplateCreate = () => {
   const notify = useNotify();
   const redirect = useRedirect();
   const [scheduleIds, setScheduleIds] = useState<string[]>([]);
+  const [rules, setRules] = useState<RuleDraft[]>([]);
+  const [rulesErrors, setRulesErrors] = useState<Record<number, string>>({});
+
+  const changeRules = (next: RuleDraft[]) => {
+    setRules(next);
+    setRulesErrors({});
+  };
 
   const save = async (data: Record<string, unknown>) => {
+    // Невалидные правила (дубль, диапазон, лимит) уже подсвечены в блоке «Уведомления».
+    if (!canSubmitRules(rules)) {
+      notify('Исправьте ошибки в блоке «Уведомления»', { type: 'error' });
+      return;
+    }
     try {
-      const result = await dataProvider.create('checklist-templates', { data });
+      const result = await dataProvider.create('checklist-templates', {
+        data: { ...data, notification_rules: rulesToApi(rules) },
+      });
       const createdId = String(result.data.id);
       if (scheduleIds.length > 0) {
         try {
@@ -248,10 +303,11 @@ export const ChecklistTemplateCreate = () => {
       redirect('edit', 'checklist-templates', createdId);
     } catch (e: any) {
       const code = e?.body?.code;
+      setRulesErrors(rowErrorsFromApiError(e, rules));
       notify(
         code === 'SCHEDULE_NOT_FOUND'
           ? 'Один из выбранных графиков больше недоступен'
-          : (e?.message ?? 'Ошибка создания'),
+          : notificationRuleErrorMessage(e, 'Ошибка создания'),
         { type: 'error' },
       );
       throw e;
@@ -270,6 +326,17 @@ export const ChecklistTemplateCreate = () => {
           readOnly={false}
           createMode
         />
+        <Box sx={{ width: '100%' }}>
+          <NotificationRulesCard>
+            <NotificationRulesEditor
+              rules={rules}
+              onChange={changeRules}
+              hasSchedules={scheduleIds.length > 0}
+              readOnly={false}
+              serverErrors={rulesErrors}
+            />
+          </NotificationRulesCard>
+        </Box>
       </SimpleForm>
     </Create>
   );
@@ -1036,7 +1103,8 @@ export const ChecklistTemplateEdit = () => {
           personal_add: [],
           personal_remove: [],
           location_ids: [],
-          schedule_ids: [],
+          // schedule_ids не подменяем пустым списком: ниже сработает запасной
+          // template.schedule_ids, иначе блок «Уведомления» ложно предупредит, что графиков нет.
         }),
       );
   }, [id, dataProvider]);
@@ -1058,6 +1126,8 @@ export const ChecklistTemplateEdit = () => {
       </Box>
     );
   }
+
+  const scheduleIds: string[] = assignments?.schedule_ids ?? template.schedule_ids ?? [];
 
   return (
     <Box sx={{ p: 2, maxWidth: 800 }}>
@@ -1084,10 +1154,19 @@ export const ChecklistTemplateEdit = () => {
       />
       <ScheduleAssignment
         templateId={template.id}
-        selectedIds={assignments?.schedule_ids ?? template.schedule_ids ?? []}
+        selectedIds={scheduleIds}
         onSelectedChange={() => undefined}
         onSaved={onChanged}
         readOnly={isReadOnly}
+      />
+      {/* checklist_notifications: под привязками (роли, точки, графики). Предупреждение о
+          before_end — по сохранённым графикам шаблона. */}
+      <TemplateNotificationRules
+        template={template}
+        hasSchedules={scheduleIds.length > 0}
+        readOnly={isReadOnly}
+        // Правила не меняют привязки — перечитываем только шаблон.
+        onSaved={() => void refetch()}
       />
       <PersonalOverrides
         templateId={template.id}

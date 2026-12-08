@@ -374,7 +374,7 @@ export const SettingsPage = () => {
 
           <SettingsSection
             title="Чек-листы"
-            description="Дозаполнение чек-листа после закрытия смены."
+            description="Дозаполнение чек-листа после закрытия смены и уведомления о невыполненных."
           >
             <NumberInput
               source="checklist_grace_minutes"
@@ -382,6 +382,13 @@ export const SettingsPage = () => {
               helperText="0–240; 0 — дозаполнение запрещено"
               defaultValue={30}
               validate={validateChecklistGraceMinutes}
+            />
+            {/* checklist_notifications: по умолчанию включено (server_default true). */}
+            <BooleanInput
+              source="checklist_incomplete_notify"
+              label="Уведомлять руководителей, если смена закрыта с невыполненными обязательными чек-листами"
+              helperText="Уведомление придёт после окна дозаполнения владельцу, админам и сотрудникам с доступом к журналу чек-листов"
+              defaultValue
             />
           </SettingsSection>
 

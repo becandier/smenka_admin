@@ -9,6 +9,10 @@ import {
   compareCategoryNames,
 } from '../resources/adjustmentCategoryUtils';
 import { normalizeDisplayName } from '../utils/memberName';
+import {
+  checklistInstanceRecordId,
+  parseChecklistInstanceRecordId,
+} from '../utils/checklistInstanceId';
 import type { AccessState, FileUploadResult, ReorderInput } from '../resources/knowledge/types';
 import type {
   AdminSubscriptionRow,
@@ -793,7 +797,10 @@ export const dataProvider: DataProvider = {
       });
       return {
         ...result,
-        data: result.data.map((item: any) => ({ ...item, id: `${item.shift_id}:${item.id}` })),
+        data: result.data.map((item: any) => ({
+          ...item,
+          id: checklistInstanceRecordId(item.shift_id, item.id),
+        })),
       };
     }
     if (resource === 'audit-logs') {
@@ -924,10 +931,11 @@ export const dataProvider: DataProvider = {
       // и фото — из уже существующего GET /shifts/{shift_id}/checklists/{instance_id} (детальный
       // эндпоинт не отдаёт сотрудника/точку/тайминги смены — их дотягиваем через уже
       // существующий GET /organizations/{org}/shifts/{shift_id}, как в org-shifts getOne).
-      const [shiftId, instanceId] = id.split(':');
-      if (!shiftId || !instanceId) {
+      const recordId = parseChecklistInstanceRecordId(id);
+      if (!recordId) {
         throw new HttpError('Экземпляр чек-листа не найден', 404, { code: 'NOT_FOUND' });
       }
+      const { shiftId, instanceId } = recordId;
       // Смена — необязательна: обладатель профиля с «Заполненными чек-листами», но без «Журнала
       // смен» получает на неё 403 (access_profiles) — показываем деталь без полей смены.
       const [detail, shift] = await Promise.all([
@@ -1031,7 +1039,16 @@ export const dataProvider: DataProvider = {
       };
     }
     if (resource === 'checklist-templates') {
-      const body = { name: d.name, type: d.type, is_required: Boolean(d.is_required) };
+      const body: Record<string, unknown> = {
+        name: d.name,
+        type: d.type,
+        is_required: Boolean(d.is_required),
+      };
+      // Правила уведомлений (checklist_notifications/backend.md): необязательное поле, по
+      // умолчанию [] — пустой список не шлём. Формат готовит rulesToApi (порядок = position).
+      if (Array.isArray(d.notification_rules) && d.notification_rules.length > 0) {
+        body.notification_rules = d.notification_rules;
+      }
       return {
         data: await request(`${orgBase()}/checklist-templates`, {
           method: 'POST',
@@ -1223,6 +1240,8 @@ export const dataProvider: DataProvider = {
       // backend.md, «organization_settings — новое поле»). checklist_grace_minutes — окно
       // дозаполнения чек-листа после закрытия смены (checklist_grace_period/backend.md,
       // «OrganizationSettings — новое поле»), 0 запрещает дозаполнение.
+      // checklist_incomplete_notify — уведомлять руководителей о смене, закрытой с невыполненными
+      // обязательными чек-листами (checklist_notifications/backend.md).
       for (const k of [
         'geo_check_enabled',
         'require_work_location',
@@ -1234,6 +1253,7 @@ export const dataProvider: DataProvider = {
         'max_pause_minutes',
         'max_pauses_per_shift',
         'checklist_grace_minutes',
+        'checklist_incomplete_notify',
       ]) {
         if (k in data) body[k] = data[k] === '' ? null : data[k];
       }
@@ -1280,7 +1300,10 @@ export const dataProvider: DataProvider = {
     }
     if (resource === 'checklist-templates') {
       const body: Record<string, unknown> = {};
-      for (const k of ['name', 'type', 'is_required']) {
+      // notification_rules в PATCH — полный желаемый список (элемент с id — правка на месте,
+      // без id — новое, отсутствующие удаляются); не передан — правила не трогаются
+      // (checklist_notifications/backend.md). Поэтому ключ шлём только если он есть в data.
+      for (const k of ['name', 'type', 'is_required', 'notification_rules']) {
         if (k in data) body[k] = data[k];
       }
       const updated = await request(`${orgBase()}/checklist-templates/${id}`, {
@@ -1558,6 +1581,22 @@ export const dataProvider: DataProvider = {
 
   // --- Кастомные методы (вызываются через useDataProvider) ---
   getPlatformStats: () => request('/admin/stats'),
+
+  // --- Уведомления текущего пользователя (notifications; checklist_notifications/admin.md) ---
+  // Адресат — сам пользователь, организация в пути не нужна. Ответы сырые: форму проверяют
+  // парсеры src/notifications/model.ts (после разлогина обёртка useDataProvider отдаёт заглушку).
+  getNotifications: (query: { limit: number; offset: number; unread?: boolean }) => {
+    const search = new URLSearchParams({
+      limit: String(query.limit),
+      offset: String(query.offset),
+    });
+    if (query.unread) search.set('unread', 'true');
+    return request(`/notifications?${search.toString()}`);
+  },
+  getUnreadNotificationsCount: () => request('/notifications/unread-count'),
+  markNotificationRead: (notificationId: string) =>
+    request(`/notifications/${encodeURIComponent(notificationId)}/read`, { method: 'POST' }),
+  markAllNotificationsRead: () => request('/notifications/read-all', { method: 'POST' }),
 
   // --- Личные настройки пользователя (table_column_settings/backend.md) ---
   // Значения непрозрачны для бэка; формат раскладки таблиц — src/tableColumns/layout.ts.
