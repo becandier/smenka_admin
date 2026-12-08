@@ -29,7 +29,7 @@ const errorMessage = (e: unknown, fallback: string): string =>
 
 // Стандартная нотификация об ошибке загрузки (admin.md) — один раз на серию неудач: опрос раз
 // в минуту при лежащем API не должен сыпать одинаковыми тостами.
-const useNotifyOnError = (status: 'pending' | 'error' | 'success', enabled = true): void => {
+const useNotifyOnError = (status: 'pending' | 'error' | 'success', enabled: boolean): void => {
   const notify = useNotify();
   const failed = useRef(false);
   useEffect(() => {
@@ -99,8 +99,8 @@ export const useNotificationsPage = (
     placeholderData: keepPreviousData,
     retry: 1,
   });
-  useNotifyOnError(status);
-
+  // Нотификацию об ошибке даёт колокольчик (он смонтирован всегда и опрашивает тот же API);
+  // здесь ошибка видна в самом списке — без второго одинакового тоста.
   return {
     page: data ?? null,
     isPending: status === 'pending' || (isFetching && isPlaceholderData),

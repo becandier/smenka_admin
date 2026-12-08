@@ -1104,7 +1104,8 @@ export const ChecklistTemplateEdit = () => {
           personal_add: [],
           personal_remove: [],
           location_ids: [],
-          schedule_ids: [],
+          // schedule_ids не подменяем пустым списком: ниже сработает запасной
+          // template.schedule_ids, иначе блок «Уведомления» ложно предупредит, что графиков нет.
         }),
       );
   }, [id, dataProvider]);

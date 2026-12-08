@@ -114,7 +114,9 @@ const RuleRow = ({
           value={numberValue(minutes)}
           disabled={readOnly}
           onChange={(e) => setOffset(hours, e.target.value)}
-          inputProps={{ min: 0, max: 59, step: 5, 'aria-label': 'Минуты' }}
+          // step 1: на экране создания поле внутри <form> SimpleForm, и нативная проверка шага
+          // заблокировала бы отправку при минутах, не кратных шагу (контракт — любые 1..1440).
+          inputProps={{ min: 0, max: 59, step: 1, 'aria-label': 'Минуты' }}
           InputProps={{ endAdornment: <InputAdornment position="end">мин</InputAdornment> }}
           sx={{ width: 110 }}
         />
