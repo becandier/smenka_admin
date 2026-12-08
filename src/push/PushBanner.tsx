@@ -1,6 +1,7 @@
 // Плашка «Включите уведомления» над содержимым страницы (web_push/admin.md §5, условия —
-// push/model.ts shouldShowPushBanner). Системный запрос разрешения — только по «Включить».
-import { Alert, Box, Button, Stack } from '@mui/material';
+// push/model.ts shouldShowPushBanner). Системный запрос разрешения — только по «Включить»; пока
+// идёт подписка (в свежем профиле — до минуты), на кнопке индикатор загрузки.
+import { Alert, Box, Button, CircularProgress, Stack } from '@mui/material';
 import { usePush } from './context';
 import { shouldShowPushBanner } from './model';
 
@@ -22,6 +23,9 @@ export const PushBanner = () => {
               size="small"
               variant="outlined"
               disabled={push.busy}
+              startIcon={
+                push.busy ? <CircularProgress size={14} color="inherit" aria-hidden /> : undefined
+              }
               onClick={() => void push.enable()}
             >
               Включить

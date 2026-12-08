@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NETWORK_ERROR_CODE } from '../utils/networkError';
 import {
   disablePushDevice,
@@ -226,8 +226,50 @@ describe('registerPushDevice', () => {
     const client = fakeClient();
     client.getToken.mockReturnValueOnce(new Promise<string>(() => undefined));
     await expect(
-      registerPushDevice(registerArgs({ client, timeoutMs: 10 })),
+      registerPushDevice(registerArgs({ client, getTokenTimeoutMs: 10 })),
     ).rejects.toBeInstanceOf(PushTimeoutError);
+  });
+
+  describe('лимиты по умолчанию', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const after = <T>(ms: number, value: T) =>
+      new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
+
+    it('первая подписка дольше 20 с (установка SW, скрипты gstatic) — не таймаут', async () => {
+      const client = fakeClient();
+      client.getToken.mockReturnValueOnce(after(45_000, 'slow-token'));
+      const store = memoryStore();
+      const done = registerPushDevice(registerArgs({ client, store }));
+      await vi.advanceTimersByTimeAsync(45_000);
+      await expect(done).resolves.toBe(true);
+      expect(store.state.device).toEqual({ ...own, token: 'slow-token' });
+    });
+
+    it('getToken ждём 60 с, POST /push/devices — 20 с', async () => {
+      const client = fakeClient();
+      client.getToken.mockReturnValueOnce(new Promise<string>(() => undefined));
+      const hungToken = registerPushDevice(registerArgs({ client }));
+      const tokenResult = hungToken.then(
+        () => 'resolved',
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(await Promise.race([tokenResult, Promise.resolve('pending')])).toBe('pending');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await tokenResult).toBeInstanceOf(PushTimeoutError);
+
+      const api = fakeApi();
+      api.registerPushDevice.mockReturnValueOnce(new Promise(() => undefined));
+      const hungPost = registerPushDevice(registerArgs({ api })).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await hungPost).toBeInstanceOf(PushTimeoutError);
+    });
   });
 });
 

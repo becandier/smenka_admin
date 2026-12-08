@@ -118,6 +118,10 @@ export const isNotificationId = (value: string | undefined): value is string =>
 // ограничены по времени: зависший запрос не должен держать блокировку и переключатель вечно.
 // Сама операция не отменяется — по таймауту перестаём её ждать.
 export const PUSH_OP_TIMEOUT_MS = 20_000;
+// getToken — отдельный предел: первая подписка в свежем профиле включает установку SW и загрузку
+// скриптов gstatic и на медленной сети длится дольше 20 с. По «Включить» она не должна падать по
+// таймауту, чтобы потом пройти на повторе; переключатель и плашка всё это время показывают загрузку.
+export const PUSH_GET_TOKEN_TIMEOUT_MS = 60_000;
 
 export class PushTimeoutError extends Error {
   constructor(operation: string) {

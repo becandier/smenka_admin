@@ -3,7 +3,7 @@
 // чанком, — первая загрузка панели их не тянет. Вызывается, только когда браузер умеет push
 // и бэк вернул enabled: true (PushProvider).
 import { FIREBASE_WEB_CONFIG } from '../config';
-import { PUSH_SW_PATH, PUSH_SW_SCOPE } from './model';
+import { PUSH_GET_TOKEN_TIMEOUT_MS, PUSH_SW_PATH, PUSH_SW_SCOPE } from './model';
 
 export interface PushClient {
   // FCM registration token этого браузера (getToken). Разрешение на уведомления уже должно
@@ -16,8 +16,10 @@ export interface PushClient {
   onForegroundMessage: (listener: () => void) => () => void;
 }
 
-// Сколько ждать установки SW (importScripts с gstatic) — как у SDK для своей регистрации.
-const SW_ACTIVATION_TIMEOUT_MS = 10_000;
+// Сколько ждать установки SW (importScripts с gstatic): это первый шаг getToken, поэтому в пределах
+// его лимита. Таймаут нужен и сам по себе: зависшая установка сбрасывает запомненную регистрацию,
+// и следующая попытка регистрирует SW заново.
+const SW_ACTIVATION_TIMEOUT_MS = PUSH_GET_TOKEN_TIMEOUT_MS;
 
 // getToken с переданной регистрацией не ждёт активации SW (SDK ждёт только регистрацию, которую
 // создал сам), а pushManager.subscribe без активного SW падает: при первом включении SW ещё

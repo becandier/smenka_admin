@@ -9,6 +9,7 @@
 // вкладке) — операция молча прекращается. Отписку при выходе сверять не с чем: сессии уже нет.
 import type { PushClient } from './firebase';
 import {
+  PUSH_GET_TOKEN_TIMEOUT_MS,
   PUSH_OP_TIMEOUT_MS,
   apiErrorCode,
   pushDeviceBody,
@@ -96,9 +97,11 @@ export const registerPushDevice = async ({
   userId,
   sessionUserId,
   timeoutMs = PUSH_OP_TIMEOUT_MS,
+  getTokenTimeoutMs = PUSH_GET_TOKEN_TIMEOUT_MS,
 }: SessionArgs & {
   client: PushClient;
   vapidKey: string;
+  getTokenTimeoutMs?: number;
   api: PushDeviceApi;
   store: PushDeviceStore;
   userAgent: string;
@@ -111,7 +114,7 @@ export const registerPushDevice = async ({
     await finishPushUnsubscribe({ client, record: store, timeoutMs });
     if (!current()) return false;
   }
-  const token = await withTimeout(client.getToken(vapidKey), timeoutMs, 'getToken');
+  const token = await withTimeout(client.getToken(vapidKey), getTokenTimeoutMs, 'getToken');
   if (!current()) return false;
   const response = await withTimeout(
     api.registerPushDevice(pushDeviceBody(token, userAgent)),
