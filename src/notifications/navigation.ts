@@ -4,10 +4,11 @@
 // Для каждого типа — упорядоченный список экранов-кандидатов; берётся первый, доступный
 // пользователю в организации уведомления (src/access.ts). Нет кандидатов или прав — только
 // отметка прочитанным. Уведомление другой организации ведёт туда с переключением организации
-// (тот же механизм, что OrgSwitcher: selectOrg → redirect → refresh).
-import { canSeePath, computeOrgAccess, isOrgManageable } from '../access';
+// (useSwitchOrg — тот же путь, что у OrgSwitcher).
+import { canAccessTarget, computeOrgAccess } from '../access';
 import type { CurrentOrg } from '../config';
 import type { Permissions } from '../providers/authProvider';
+import { checklistInstanceRecordId } from '../utils/checklistInstanceId';
 import { payloadFirstString, payloadString, type AppNotification } from './model';
 
 export type NotificationTarget =
@@ -15,51 +16,49 @@ export type NotificationTarget =
   | { kind: 'none' };
 
 interface Candidate {
-  // Путь пункта меню для проверки прав (canSeePath).
-  section: string;
+  // Цель карты прав (ресурс или custom-route, src/access.ts) для canAccessTarget.
+  target: string;
   path: string;
 }
 
-const checklistInstancePath = (shiftId: string, instanceId: string): string =>
-  // id экземпляра в админке составной "{shift_id}:{instance_id}" (dataProvider getList/getOne);
-  // кодируем так же, как react-admin createPath для rowClick="show".
-  `/checklist-instances/${encodeURIComponent(`${shiftId}:${instanceId}`)}/show`;
+const isCandidate = (c: Candidate | null): c is Candidate => c !== null;
 
-const shiftPath = (shiftId: string): string => `/org-shifts/${encodeURIComponent(shiftId)}/show`;
-
-const checklistCandidates = (n: AppNotification, shiftFirst: boolean): Candidate[] => {
+const shiftCandidate = (n: AppNotification): Candidate | null => {
   const shiftId = payloadString(n, 'shift_id');
-  if (!shiftId) return [];
-  const instanceId = payloadFirstString(n, 'checklist_instance_ids');
-  const shift: Candidate = { section: '/org-shifts', path: shiftPath(shiftId) };
-  const instance: Candidate | null = instanceId
-    ? { section: '/checklist-instances', path: checklistInstancePath(shiftId, instanceId) }
+  return shiftId
+    ? { target: 'org-shifts', path: `/org-shifts/${encodeURIComponent(shiftId)}/show` }
     : null;
-  const ordered = shiftFirst ? [shift, instance] : [instance, shift];
-  return ordered.filter((c): c is Candidate => c !== null);
+};
+
+// Кодируем id так же, как react-admin createPath для rowClick="show" в реестре.
+const instanceCandidate = (n: AppNotification): Candidate | null => {
+  const shiftId = payloadString(n, 'shift_id');
+  const instanceId = payloadFirstString(n, 'checklist_instance_ids');
+  if (!shiftId || !instanceId) return null;
+  const id = encodeURIComponent(checklistInstanceRecordId(shiftId, instanceId));
+  return { target: 'checklist-instances', path: `/checklist-instances/${id}/show` };
 };
 
 // Экраны-кандидаты по типу, в порядке предпочтения (без учёта прав).
-export const notificationCandidates = (n: AppNotification): Candidate[] => {
+const notificationCandidates = (n: AppNotification): Candidate[] => {
   switch (n.type) {
     // Один экземпляр — его карточка (пункты, фото); без права на журнал чек-листов — смена.
     case 'checklist_reminder':
     case 'checklist_overdue':
-      return checklistCandidates(n, false);
+      return [instanceCandidate(n), shiftCandidate(n)].filter(isCandidate);
     // Агрегат по смене (несколько чек-листов) — карточка смены со всеми её чек-листами;
     // без права на журнал смен — карточка первого экземпляра.
     case 'checklist_incomplete':
-      return checklistCandidates(n, true);
+      return [shiftCandidate(n), instanceCandidate(n)].filter(isCandidate);
     case 'subscription_expiring':
     case 'subscription_suspended':
-      return [{ section: '/tariff', path: '/tariff' }];
-    case 'shift_manual_changed': {
-      const shiftId = payloadString(n, 'shift_id');
-      return shiftId ? [{ section: '/org-shifts', path: shiftPath(shiftId) }] : [];
-    }
+      return [{ target: '/tariff', path: '/tariff' }];
+    // Карточка смены грузится с include_deleted=true — открывается и удалённая смена.
+    case 'shift_manual_changed':
+      return [shiftCandidate(n)].filter(isCandidate);
     // Отдельной карточки начисления нет — реестр «Начисления».
     case 'payroll_adjustment_changed':
-      return [{ section: '/adjustments', path: '/adjustments' }];
+      return [{ target: 'adjustments', path: '/adjustments' }];
     // test_assigned: тест проходят в мобильном приложении, экрана прохождения в админке нет.
     // Незнакомый тип — только отметка прочитанным.
     default:
@@ -88,19 +87,19 @@ export const resolveNotificationTarget = (
   const targetOrgId = n.organization_id ?? currentOrgId;
   if (!targetOrgId) return { kind: 'none' };
 
+  // Вход в кабинет — та же модель, что у меню (access.hasCabinet).
+  const access = computeOrgAccess(permissions, targetOrgId);
+  if (!access.hasCabinet) return { kind: 'none' };
+
   let switchTo: CurrentOrg | null = null;
   if (targetOrgId !== currentOrgId) {
-    // Переключиться можно только в организацию со своим кабинетом: её название нужно
-    // OrgSwitcher, а неуправляемую он сбрасывает (OrgSwitcher, эффект 2). super_admin
-    // кабинеты открывает из раздела «Организации» — и ему нужна запись с названием.
+    // Для переключения нужно название организации — берём из списка организаций пользователя.
     const entry = orgEntry(permissions, targetOrgId);
     if (!entry) return { kind: 'none' };
-    if (permissions?.role !== 'super_admin' && !isOrgManageable(entry)) return { kind: 'none' };
     switchTo = { id: entry.id, name: entry.name };
   }
 
-  const access = computeOrgAccess(permissions, targetOrgId);
-  const found = candidates.find((c) => canSeePath(access, c.section));
+  const found = candidates.find((c) => canAccessTarget(access, c.target));
   return found ? { kind: 'navigate', path: found.path, switchTo } : { kind: 'none' };
 };
 

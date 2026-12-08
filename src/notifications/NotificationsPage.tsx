@@ -1,18 +1,16 @@
 // Страница «Уведомления» (custom route /notifications, вход — через колокольчик;
 // checklist_notifications/admin.md, §2): пагинация, «Только непрочитанные», «Прочитать все».
 import { useEffect, useState } from 'react';
-import { Title } from 'react-admin';
+import { Title, useTranslate } from 'react-admin';
 import {
   Box,
   Button,
   Card,
-  CircularProgress,
   Divider,
   FormControlLabel,
   Stack,
   Switch,
   TablePagination,
-  Typography,
 } from '@mui/material';
 import DoneAllIcon from '@mui/icons-material/DoneAll';
 import { MAX_NOTIFICATIONS_PAGE } from './model';
@@ -23,7 +21,7 @@ import {
   useOpenNotification,
   useUnreadNotificationsCount,
 } from './hooks';
-import { NotificationList } from './NotificationList';
+import { NotificationFeed } from './NotificationList';
 
 const PAGE_SIZES = [20, MAX_NOTIFICATIONS_PAGE];
 
@@ -42,6 +40,7 @@ export const NotificationsPage = () => {
   const markAllRead = useMarkAllNotificationsRead();
   const openNotification = useOpenNotification();
   const orgLabel = useNotificationOrgLabel();
+  const translate = useTranslate();
 
   const total = page?.total ?? 0;
   // После «Прочитать все» под фильтром непрочитанных страниц становится меньше — не остаёмся
@@ -56,35 +55,6 @@ export const NotificationsPage = () => {
     await markAllRead();
     setMarkingAll(false);
   };
-
-  let content;
-  if (isPending && !page) {
-    content = (
-      <Box sx={{ p: 4, textAlign: 'center' }}>
-        <CircularProgress size={28} />
-      </Box>
-    );
-  } else if (isError && !page) {
-    content = (
-      <Typography color="text.secondary" sx={{ p: 3 }}>
-        Не удалось загрузить уведомления
-      </Typography>
-    );
-  } else if (!page || page.items.length === 0) {
-    content = (
-      <Typography color="text.secondary" sx={{ p: 3 }}>
-        {unreadOnly ? 'Непрочитанных уведомлений нет' : 'Уведомлений пока нет'}
-      </Typography>
-    );
-  } else {
-    content = (
-      <NotificationList
-        items={page.items}
-        orgLabel={orgLabel}
-        onOpen={(n) => void openNotification(n)}
-      />
-    );
-  }
 
   return (
     <Box sx={{ p: 2, maxWidth: 900 }}>
@@ -119,7 +89,14 @@ export const NotificationsPage = () => {
         </Button>
       </Stack>
       <Card>
-        {content}
+        <NotificationFeed
+          page={page}
+          isPending={isPending}
+          isError={isError}
+          emptyText={unreadOnly ? 'Непрочитанных уведомлений нет' : 'Уведомлений пока нет'}
+          orgLabel={orgLabel}
+          onOpen={(n) => void openNotification(n)}
+        />
         {total > 0 && (
           <>
             <Divider />
@@ -134,8 +111,15 @@ export const NotificationsPage = () => {
                 setPerPage(Number(e.target.value));
                 setPageIndex(0);
               }}
-              labelRowsPerPage="На странице:"
-              labelDisplayedRows={({ from, to, count }) => `${from}–${to} из ${count}`}
+              // Подписи — как у списков react-admin (ra-language-russian).
+              labelRowsPerPage={translate('ra.navigation.page_rows_per_page')}
+              labelDisplayedRows={({ from, to, count }) =>
+                translate('ra.navigation.page_range_info', {
+                  offsetBegin: from,
+                  offsetEnd: to,
+                  total: count,
+                })
+              }
             />
           </>
         )}

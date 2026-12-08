@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatRelativeTime, badgeCount } from './format';
+import { formatRelativeTime } from './format';
 import { organizationTime } from '../utils/time';
 import {
   parseNotification,
@@ -80,11 +80,5 @@ describe('formatRelativeTime', () => {
     expect(formatRelativeTime('2026-11-01T10:00:00Z', now, utc)).toBe('01.11.2026');
     expect(formatRelativeTime('', now, utc)).toBe('—');
     expect(formatRelativeTime('nope', now, utc)).toBe('—');
-  });
-
-  it('бейдж только для положительного числа', () => {
-    expect(badgeCount(3)).toBe(3);
-    expect(badgeCount(0)).toBe(0);
-    expect(badgeCount(null)).toBe(0);
   });
 });

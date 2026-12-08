@@ -202,8 +202,7 @@ const ChecklistTemplateListActions = () => {
 };
 
 // Название + индикатор «🔔 N» у шаблонов с правилами уведомлений (checklist_notifications).
-// Индикатор живёт в столбце «Название», а не отдельным столбцом: сохранённые раскладки таблиц
-// (table_column_settings) не меняются.
+// Индикатор — пометка рядом с названием, а не отдельный, почти всегда пустой столбец.
 const TemplateNameCell = ({ record }: { record: RaRecord }) => {
   const rulesCount = templateRulesCount(record);
   return (
@@ -308,7 +307,7 @@ export const ChecklistTemplateCreate = () => {
       notify(
         code === 'SCHEDULE_NOT_FOUND'
           ? 'Один из выбранных графиков больше недоступен'
-          : (notificationRuleErrorMessage(code) ?? e?.message ?? 'Ошибка создания'),
+          : notificationRuleErrorMessage(e, 'Ошибка создания'),
         { type: 'error' },
       );
       throw e;
@@ -1166,7 +1165,8 @@ export const ChecklistTemplateEdit = () => {
         template={template}
         hasSchedules={scheduleIds.length > 0}
         readOnly={isReadOnly}
-        onSaved={onChanged}
+        // Правила не меняют привязки — перечитываем только шаблон.
+        onSaved={() => void refetch()}
       />
       <PersonalOverrides
         templateId={template.id}

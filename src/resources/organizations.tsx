@@ -10,13 +10,11 @@ import {
   SearchInput,
   SelectInput,
   useRecordContext,
-  useRedirect,
-  useRefresh,
   required,
 } from 'react-admin';
 import { Button } from '@mui/material';
 import LoginIcon from '@mui/icons-material/Login';
-import { useCurrentOrg } from '../orgContext';
+import { useSwitchOrg } from '../utils/useSwitchOrg';
 import { DeviceTimeText } from '../components/TimeText';
 import {
   ColumnsDatagrid,
@@ -37,10 +35,7 @@ const orgFilters = [
 // Кнопка «Открыть кабинет» — задаёт текущую организацию и ведёт в org-кабинет (для super_admin).
 const OpenCabinetButton = () => {
   const record = useRecordContext();
-  const { selectOrg } = useCurrentOrg();
-  const redirect = useRedirect();
-  // refresh — как в OrgSwitcher.open: перечитать данные под новую организацию.
-  const refresh = useRefresh();
+  const switchOrg = useSwitchOrg();
   if (!record) return null;
   return (
     <Button
@@ -48,9 +43,7 @@ const OpenCabinetButton = () => {
       startIcon={<LoginIcon />}
       onClick={(e) => {
         e.stopPropagation();
-        selectOrg({ id: String(record.id), name: String(record.name) });
-        redirect('/members');
-        refresh();
+        switchOrg({ id: String(record.id), name: String(record.name) }, '/members');
       }}
     >
       Открыть кабинет

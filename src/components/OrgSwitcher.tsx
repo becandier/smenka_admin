@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { usePermissions, useGetIdentity, useRedirect, useRefresh } from 'react-admin';
+import { usePermissions, useGetIdentity } from 'react-admin';
 import { Box, Button, Chip, MenuItem, Select } from '@mui/material';
 import { useCurrentOrg } from '../orgContext';
 import { getCurrentOrg, type CurrentOrg } from '../config';
 import type { Permissions } from '../providers/authProvider';
 import { computeOrgAccess, firstCabinetPath, isOrgManageable } from '../access';
+import { useSwitchOrg } from '../utils/useSwitchOrg';
 
 // Текст/иконки на синем AppBar = primary.contrastText (см. theme.ts). Без хардкода белого.
 const ON_BAR = 'primary.contrastText';
@@ -18,8 +19,7 @@ export const OrgSwitcher = () => {
   const { permissions } = usePermissions<Permissions>();
   const { identity } = useGetIdentity();
   const { org, selectOrg } = useCurrentOrg();
-  const redirect = useRedirect();
-  const refresh = useRefresh();
+  const switchOrg = useSwitchOrg();
 
   const role = permissions?.role;
   const userId = identity?.id ? String(identity.id) : null;
@@ -59,11 +59,8 @@ export const OrgSwitcher = () => {
 
   // При смене организации — в первый доступный раздел её кабинета (у обладателя профиля
   // «Сотрудники» может быть недоступен).
-  const open = (next: CurrentOrg | null) => {
-    selectOrg(next);
-    redirect(next ? firstCabinetPath(computeOrgAccess(permissions, next.id)) : '/');
-    refresh();
-  };
+  const open = (next: CurrentOrg | null) =>
+    switchOrg(next, next ? firstCabinetPath(computeOrgAccess(permissions, next.id)) : '/');
 
   if (role === 'super_admin') {
     if (!org) return null;

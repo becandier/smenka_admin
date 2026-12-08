@@ -21,26 +21,26 @@ Feature-код не создаёт `Intl.DateTimeFormat` и не вызывае�
 Лента in-app уведомлений текущего пользователя (`/api/v1/notifications`, адресат — сам пользователь, организация в пути не нужна). Методы — в `providers/dataProvider.ts` (`getNotifications`, `getUnreadNotificationsCount`, `markNotificationRead`, `markAllNotificationsRead`), всё остальное — `src/notifications/`.
 
 - `model.ts` — разбор ответа по форме (`parseNotification`/`parseNotificationPage`/`parseUnreadCount`): после разлогина обёртка `useDataProvider` отдаёт заглушку. Организация уведомления — `organization_id` ответа, иначе `payload.organization_id`.
-- `navigation.ts` — `resolveNotificationTarget(n, permissions, currentOrgId)`: по типу — упорядоченный список экранов-кандидатов, берётся первый, доступный в организации уведомления (`canSeePath`). Нет кандидатов или прав — только отметка прочитанным.
+- `navigation.ts` — `resolveNotificationTarget(n, permissions, currentOrgId)`: по типу — упорядоченный список экранов-кандидатов, берётся первый, доступный в организации уведомления (`access.hasCabinet` + `canAccessTarget`, та же модель, что у меню). Нет кандидатов или прав — только отметка прочитанным.
 
   | type | Экран |
   |---|---|
   | `checklist_reminder`, `checklist_overdue` | карточка экземпляра `/checklist-instances/{shift_id}:{checklist_instance_ids[0]}/show`; без права на журнал чек-листов — карточка смены |
   | `checklist_incomplete` | карточка смены `/org-shifts/{shift_id}/show` (там все чек-листы смены); без права на журнал смен — карточка первого экземпляра |
   | `subscription_expiring`, `subscription_suspended` | «Тариф» (только полный администратор) |
-  | `shift_manual_changed` | карточка смены |
+  | `shift_manual_changed` | карточка смены (грузится с `include_deleted=true`, открывается и удалённая) |
   | `payroll_adjustment_changed` | реестр «Начисления» (отдельной карточки нет) |
   | `test_assigned`, незнакомый тип | без навигации (тест проходят в мобилке) |
 
-  Уведомление другой организации ведёт туда с переключением тем же путём, что `OrgSwitcher` (`selectOrg` → `redirect` → `refresh`), если в ней есть кабинет; иначе — без навигации. Организация не указана (`shift_manual_changed`, `payroll_adjustment_changed` — бэк не отдаёт `organization_id`) — считается текущей, только если других организаций у пользователя нет; иначе переход неоднозначен и выполняется только отметка прочитанным. В списке у чужой организации — метка с её названием.
+  Уведомление другой организации ведёт туда с переключением через `utils/useSwitchOrg.ts` — общий путь `selectOrg` → `redirect` → `refresh` для `OrgSwitcher`, «Открыть кабинет» в списке организаций и уведомлений; без кабинета в ней — без навигации. Составной id экземпляра в ссылке — `utils/checklistInstanceId.ts` (его же используют getList/getOne реестра в dataProvider). Организация не указана (`shift_manual_changed`, `payroll_adjustment_changed` — бэк не отдаёт `organization_id`) — считается текущей, только если других организаций у пользователя нет; иначе переход неоднозначен и выполняется только отметка прочитанным. В списке у чужой организации — метка с её названием.
 - `hooks.ts` — общий кэш react-query (`['notifications', …]`). Счётчик непрочитанных опрашивает только колокольчик (`useUnreadNotificationsCount()`): `refetchInterval` 60 с не срабатывает в скрытой вкладке (focusManager = Page Visibility API), при возврате во вкладку — `refetchOnWindowFocus`, фокус окна при видимой вкладке — свой слушатель `focus`. Ошибка — одна нотификация на серию неудач и только от колокольчика (список показывает ошибку у себя), колокольчик без бейджа. Клик: `POST /read` → инвалидация кэша → навигация.
-- `NotificationBell.tsx` (в `layout/Layout.tsx`, виден всем вошедшим), `NotificationsPage.tsx` (custom route `/notifications` без `RequireAccess`), `NotificationList.tsx` — общий презентационный список. Время — относительное, по времени устройства (`format.ts`).
+- `NotificationBell.tsx` (в `layout/Layout.tsx`, виден всем вошедшим), `NotificationsPage.tsx` (custom route `/notifications` без `RequireAccess`), `NotificationList.tsx` — общий презентационный список и `NotificationFeed` (загрузка / ошибка / пусто / список). Время — относительное, по времени устройства (`format.ts`). Клик: без перехода — перечитываются список и счётчик; с переходом — список помечается устаревшим без запроса, счётчик перечитывается.
 
 # Правила уведомлений шаблона чек-листа
 
 Блок «Уведомления» в создании и редактировании шаблона (`resources/checklistNotificationRulesBlock.tsx`), логика — `resources/checklistNotificationRules.ts`: `rulesFromApi` (сортировка по `position`) ↔ `rulesToApi` (порядок = position, `id` только у сохранённых), клиентская валидация (1..1440 мин, дубль `(anchor, offset_minutes, recipient)`, не больше 5), ошибки по `error.code` с подсветкой строк.
 
 - Создание: правила уходят полем `notification_rules` в `POST`.
-- Редактирование: своя кнопка «Сохранить уведомления» — `PATCH` с полным списком. Черновик сбрасывается, только когда правила на сервере реально изменились: сохранение других секций экрана не теряет несохранённые правки.
-- В списке шаблонов индикатор «🔔 N» живёт в столбце «Название» (`notification_rules` или `notification_rules_count`), чтобы не менять сохранённые раскладки таблиц.
+- Редактирование: своя кнопка «Сохранить уведомления» — `PATCH` с полным списком, после него перечитывается только шаблон. Черновик сбрасывается перемонтированием по ключу (контрактный вид серверных правил) — только когда правила на сервере реально изменились: сохранение других секций экрана не теряет несохранённые правки.
+- В списке шаблонов индикатор «🔔 N» — пометка в столбце «Название» (`notification_rules` или `notification_rules_count`), а не отдельный, почти всегда пустой столбец.
 - Настройка `checklist_incomplete_notify` — в карточке «Чек-листы» настроек организации.

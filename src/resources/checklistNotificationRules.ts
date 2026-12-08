@@ -5,17 +5,8 @@
 export type RuleAnchor = 'after_start' | 'before_end';
 export type RuleRecipient = 'employee' | 'managers';
 
-// Правило в ответе GET шаблона.
-export interface ChecklistNotificationRule {
-  id: string;
-  anchor: RuleAnchor;
-  offset_minutes: number;
-  recipient: RuleRecipient;
-  position: number;
-}
-
 // Элемент `notification_rules` в POST/PATCH. Без `id` — новое правило; position = индекс.
-export interface ChecklistNotificationRuleInput {
+interface ChecklistNotificationRuleInput {
   id?: string;
   anchor: RuleAnchor;
   offset_minutes: number;
@@ -32,8 +23,8 @@ export interface RuleDraft {
 }
 
 export const MAX_NOTIFICATION_RULES = 5;
-export const MIN_OFFSET_MINUTES = 1;
-export const MAX_OFFSET_MINUTES = 1440;
+const MIN_OFFSET_MINUTES = 1;
+const MAX_OFFSET_MINUTES = 1440;
 
 export const ANCHOR_CHOICES: { id: RuleAnchor; name: string }[] = [
   { id: 'after_start', name: 'После начала смены' },
@@ -45,12 +36,8 @@ export const RECIPIENT_CHOICES: { id: RuleRecipient; name: string }[] = [
   { id: 'managers', name: 'Руководителям' },
 ];
 
-export const OFFSET_PRESETS: { minutes: number; label: string }[] = [
-  { minutes: 15, label: '15 мин' },
-  { minutes: 30, label: '30 мин' },
-  { minutes: 60, label: '1 ч' },
-  { minutes: 120, label: '2 ч' },
-];
+// Быстрые значения «через / за», минуты.
+export const OFFSET_PRESETS = [15, 30, 60, 120];
 
 const isAnchor = (value: unknown): value is RuleAnchor =>
   value === 'after_start' || value === 'before_end';
@@ -64,11 +51,12 @@ const newDraftKey = (): string => {
   return `new-${draftSeq}`;
 };
 
-// Ответ API → черновики формы, по возрастанию position. Битые элементы (неизвестный anchor/
-// recipient, нецелый offset) отбрасываются: форма не должна падать на неожиданном ответе.
+// Ответ API → черновики формы, по возрастанию position (sort стабилен: без position — порядок
+// ответа). Битые элементы (неизвестный anchor/recipient, нецелый offset) отбрасываются: форма
+// не должна падать на неожиданном ответе.
 export const rulesFromApi = (raw: unknown): RuleDraft[] => {
   if (!Array.isArray(raw)) return [];
-  const parsed: { draft: RuleDraft; position: number; index: number }[] = [];
+  const parsed: { draft: RuleDraft; position: number }[] = [];
   raw.forEach((item: unknown, index) => {
     if (!item || typeof item !== 'object') return;
     const r = item as Record<string, unknown>;
@@ -84,12 +72,9 @@ export const rulesFromApi = (raw: unknown): RuleDraft[] => {
         recipient: r.recipient,
       },
       position: typeof r.position === 'number' ? r.position : index,
-      index,
     });
   });
-  return parsed
-    .sort((a, b) => a.position - b.position || a.index - b.index)
-    .map(({ draft }) => draft);
+  return parsed.sort((a, b) => a.position - b.position).map(({ draft }) => draft);
 };
 
 // Черновики → тело `notification_rules`. Порядок массива = position (бэк назначает сам).
@@ -115,7 +100,7 @@ const ruleSignature = (d: Pick<RuleDraft, 'anchor' | 'offset_minutes' | 'recipie
 export const newRuleDraft = (existing: RuleDraft[]): RuleDraft => {
   const used = new Set(existing.map(ruleSignature));
   const base = { anchor: 'after_start' as const, recipient: 'employee' as const };
-  const preset = [60, ...OFFSET_PRESETS.map((p) => p.minutes)].find(
+  const preset = [60, ...OFFSET_PRESETS].find(
     (minutes) => !used.has(ruleSignature({ ...base, offset_minutes: minutes })),
   );
   return { key: newDraftKey(), id: null, ...base, offset_minutes: preset ?? 60 };
@@ -133,26 +118,20 @@ export const composeOffset = (hours: unknown, minutes: unknown): number => {
   return (Number.isFinite(h) ? Math.trunc(h) : 0) * 60 + (Number.isFinite(m) ? Math.trunc(m) : 0);
 };
 
-// «1 ч 30 мин», «15 мин», «24 ч».
-export const formatOffset = (minutes: number): string => {
-  const { hours, minutes: rest } = splitOffset(minutes);
-  if (hours === 0) return `${rest} мин`;
-  return rest === 0 ? `${hours} ч` : `${hours} ч ${rest} мин`;
-};
-
-export const isOffsetValid = (minutes: number): boolean =>
+const isOffsetValid = (minutes: number): boolean =>
   Number.isInteger(minutes) && minutes >= MIN_OFFSET_MINUTES && minutes <= MAX_OFFSET_MINUTES;
 
 // Индексы строк, совпадающих с другой строкой по (anchor, offset_minutes, recipient) — это
 // UNIQUE на бэке (CHECKLIST_NOTIFICATION_RULE_DUPLICATE). Подсвечиваются все участники дубля.
 export const findDuplicateRuleIndexes = (drafts: RuleDraft[]): number[] => {
+  const signatures = drafts.map(ruleSignature);
   const counts = new Map<string, number>();
-  for (const d of drafts) counts.set(ruleSignature(d), (counts.get(ruleSignature(d)) ?? 0) + 1);
-  return drafts.flatMap((d, i) => ((counts.get(ruleSignature(d)) ?? 0) > 1 ? [i] : []));
+  for (const s of signatures) counts.set(s, (counts.get(s) ?? 0) + 1);
+  return signatures.flatMap((s, i) => ((counts.get(s) ?? 0) > 1 ? [i] : []));
 };
 
-export const OFFSET_RANGE_MESSAGE = 'От 1 минуты до 24 часов';
-export const DUPLICATE_RULE_MESSAGE = 'Такое уведомление уже есть';
+const OFFSET_RANGE_MESSAGE = 'От 1 минуты до 24 часов';
+const DUPLICATE_RULE_MESSAGE = 'Такое уведомление уже есть';
 export const RULES_LIMIT_MESSAGE = `Не больше ${MAX_NOTIFICATION_RULES} уведомлений на шаблон`;
 
 // Ошибки строк по индексу; пустой объект — форму можно отправлять (кроме лимита, см. ниже).
@@ -192,24 +171,30 @@ const RULE_ERROR_MESSAGES: Record<string, string> = {
     'Одно из уведомлений уже удалено или изменено. Список обновлён — проверьте и сохраните снова',
 };
 
-// Человекочитаемый текст по error.code (ERROR_FORMAT.md). null — код не из этой фичи.
-export const notificationRuleErrorMessage = (code: unknown): string | null =>
-  typeof code === 'string' ? (RULE_ERROR_MESSAGES[code] ?? null) : null;
+// error.code ошибки запроса (HttpError dataProvider). Модуль без react-admin — по форме.
+export const errorCode = (error: unknown): unknown =>
+  (error as { body?: { code?: unknown } } | null)?.body?.code;
 
-// Ошибки строк из ошибки запроса (HttpError dataProvider): дубль подсвечиваем клиентским
-// поиском дублей (бэк не говорит, какие строки совпали), VALIDATION_ERROR — по индексу
-// notification_rules.N.
+// Текст ошибки сохранения правил по error.code (ERROR_FORMAT.md); прочие ошибки — текст бэка
+// или fallback.
+export const notificationRuleErrorMessage = (error: unknown, fallback: string): string => {
+  const code = errorCode(error);
+  const known = typeof code === 'string' ? RULE_ERROR_MESSAGES[code] : undefined;
+  if (known) return known;
+  return error instanceof Error && error.message ? error.message : fallback;
+};
+
+// Ошибки строк из ошибки запроса: дубль подсвечиваем клиентским поиском дублей (бэк не
+// говорит, какие строки совпали), VALIDATION_ERROR — по индексу notification_rules.N.
 export const rowErrorsFromApiError = (
   error: unknown,
   rules: RuleDraft[],
 ): Record<number, string> => {
-  const body = (error as { body?: { code?: unknown; errors?: unknown } } | null)?.body;
-  const code = body?.code;
-  if (code === 'CHECKLIST_NOTIFICATION_RULE_DUPLICATE') {
-    const message = notificationRuleErrorMessage(code) ?? DUPLICATE_RULE_MESSAGE;
+  if (errorCode(error) === 'CHECKLIST_NOTIFICATION_RULE_DUPLICATE') {
+    const message = RULE_ERROR_MESSAGES.CHECKLIST_NOTIFICATION_RULE_DUPLICATE;
     return Object.fromEntries(findDuplicateRuleIndexes(rules).map((i) => [i, message]));
   }
-  return ruleErrorsFromValidation(body?.errors);
+  return ruleErrorsFromValidation((error as { body?: { errors?: unknown } } | null)?.body?.errors);
 };
 
 // Число правил у строки списка шаблонов: полный список или облегчённый счётчик

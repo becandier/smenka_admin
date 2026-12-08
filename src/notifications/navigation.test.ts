@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { OrgPermission, Permissions } from '../providers/authProvider';
+import { checklistInstanceRecordId } from '../utils/checklistInstanceId';
 import { parseNotification, type AppNotification } from './model';
 import { notificationOrgLabel, resolveNotificationTarget } from './navigation';
 
@@ -37,7 +38,9 @@ const checklist = (type: string, payload: Record<string, unknown> = {}) =>
     },
   });
 
-const INSTANCE_PATH = `/checklist-instances/${encodeURIComponent('shift-1:inst-1')}/show`;
+const INSTANCE_PATH = `/checklist-instances/${encodeURIComponent(
+  checklistInstanceRecordId('shift-1', 'inst-1'),
+)}/show`;
 const SHIFT_PATH = '/org-shifts/shift-1/show';
 
 describe('resolveNotificationTarget — чек-листы', () => {

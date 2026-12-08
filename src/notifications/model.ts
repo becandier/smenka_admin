@@ -47,7 +47,7 @@ export const parseNotification = (raw: unknown): AppNotification | null => {
     id,
     type,
     title: typeof r.title === 'string' ? r.title : '',
-    body: typeof r.body === 'string' && r.body !== '' ? r.body : null,
+    body: nonEmptyString(r.body),
     payload,
     is_read: r.is_read === true,
     created_at: typeof r.created_at === 'string' ? r.created_at : '',

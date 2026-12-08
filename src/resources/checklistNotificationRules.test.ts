@@ -3,7 +3,6 @@ import {
   canSubmitRules,
   composeOffset,
   findDuplicateRuleIndexes,
-  formatOffset,
   MAX_NOTIFICATION_RULES,
   needsScheduleWarning,
   newRuleDraft,
@@ -102,12 +101,6 @@ describe('offset', () => {
     expect(splitOffset(90)).toEqual({ hours: 1, minutes: 30 });
     expect(splitOffset(1440)).toEqual({ hours: 24, minutes: 0 });
   });
-
-  it('форматирует смещение коротко', () => {
-    expect(formatOffset(15)).toBe('15 мин');
-    expect(formatOffset(60)).toBe('1 ч');
-    expect(formatOffset(150)).toBe('2 ч 30 мин');
-  });
 });
 
 describe('validateRules', () => {
@@ -168,16 +161,21 @@ describe('needsScheduleWarning', () => {
 });
 
 describe('ошибки бэка', () => {
-  it('текст по error.code правил, null для чужих кодов', () => {
-    expect(notificationRuleErrorMessage('CHECKLIST_NOTIFICATION_RULES_LIMIT')).toContain('5');
-    expect(notificationRuleErrorMessage('CHECKLIST_NOTIFICATION_RULE_DUPLICATE')).toContain(
-      'одинаковых',
-    );
-    expect(notificationRuleErrorMessage('CHECKLIST_NOTIFICATION_RULE_NOT_FOUND')).toContain(
-      'удалено',
-    );
-    expect(notificationRuleErrorMessage('TEMPLATE_NOT_FOUND')).toBeNull();
-    expect(notificationRuleErrorMessage(undefined)).toBeNull();
+  it('текст по error.code правил; прочие — текст ошибки или fallback', () => {
+    const withCode = (code: string, message = 'server text') =>
+      Object.assign(new Error(message), { body: { code } });
+    expect(
+      notificationRuleErrorMessage(withCode('CHECKLIST_NOTIFICATION_RULES_LIMIT'), 'fb'),
+    ).toContain('5');
+    expect(
+      notificationRuleErrorMessage(withCode('CHECKLIST_NOTIFICATION_RULE_DUPLICATE'), 'fb'),
+    ).toContain('одинаковых');
+    expect(
+      notificationRuleErrorMessage(withCode('CHECKLIST_NOTIFICATION_RULE_NOT_FOUND'), 'fb'),
+    ).toContain('удалено');
+    expect(notificationRuleErrorMessage(withCode('TEMPLATE_NOT_FOUND'), 'fb')).toBe('server text');
+    expect(notificationRuleErrorMessage(withCode('X', ''), 'fb')).toBe('fb');
+    expect(notificationRuleErrorMessage(null, 'fb')).toBe('fb');
   });
 
   it('VALIDATION_ERROR по полям правил → ошибки строк', () => {

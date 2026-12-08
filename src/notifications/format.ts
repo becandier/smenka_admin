@@ -22,7 +22,3 @@ export const formatRelativeTime = (
   if (diff < 7 * DAY) return `${Math.floor(diff / DAY)} дн. назад`;
   return formatDate(value, context);
 };
-
-// Бейдж колокольчика: 0 и ошибка загрузки — без бейджа.
-export const badgeCount = (count: number | null | undefined): number =>
-  typeof count === 'number' && count > 0 ? count : 0;

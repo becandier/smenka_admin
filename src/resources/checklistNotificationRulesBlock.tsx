@@ -3,7 +3,7 @@
 //  - NotificationRulesEditor — управляемый редактор (создание шаблона: правила уходят в POST).
 //  - TemplateNotificationRules — карточка редактирования со своим «Сохранить» (PATCH с полным
 //    списком notification_rules), как остальные секции кастомного экрана шаблона.
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useDataProvider, useNotify } from 'react-admin';
 import {
   Alert,
@@ -24,10 +24,12 @@ import {
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
+import { formatDuration } from '../utils/format';
 import {
   ANCHOR_CHOICES,
   canSubmitRules,
   composeOffset,
+  errorCode,
   MAX_NOTIFICATION_RULES,
   needsScheduleWarning,
   newRuleDraft,
@@ -51,8 +53,6 @@ const BLOCK_HINT =
   'смены по графику; если смена без графика — от фактического старта.';
 const BEFORE_END_HINT = 'Срабатывает только в сменах с графиком';
 const MANAGERS_HINT = 'Получат владелец, админы и сотрудники с доступом к журналу чек-листов';
-
-const numberValue = (value: number): string => String(value);
 
 const RuleRow = ({
   rule,
@@ -101,7 +101,7 @@ const RuleRow = ({
           size="small"
           type="number"
           label={rule.anchor === 'before_end' ? 'За' : 'Через'}
-          value={numberValue(hours)}
+          value={hours}
           disabled={readOnly}
           onChange={(e) => setOffset(e.target.value, minutes)}
           inputProps={{ min: 0, max: 24, step: 1 }}
@@ -111,7 +111,7 @@ const RuleRow = ({
         <TextField
           size="small"
           type="number"
-          value={numberValue(minutes)}
+          value={minutes}
           disabled={readOnly}
           onChange={(e) => setOffset(hours, e.target.value)}
           // step 1: на экране создания поле внутри <form> SimpleForm, и нативная проверка шага
@@ -122,14 +122,14 @@ const RuleRow = ({
         />
         {!readOnly && (
           <Stack direction="row" spacing={0.5}>
-            {OFFSET_PRESETS.map((p) => (
+            {OFFSET_PRESETS.map((minutes) => (
               <Chip
-                key={p.minutes}
+                key={minutes}
                 size="small"
-                label={p.label}
-                variant={rule.offset_minutes === p.minutes ? 'filled' : 'outlined'}
-                color={rule.offset_minutes === p.minutes ? 'primary' : 'default'}
-                onClick={() => onChange({ ...rule, offset_minutes: p.minutes })}
+                label={formatDuration(minutes * 60)}
+                variant={rule.offset_minutes === minutes ? 'filled' : 'outlined'}
+                color={rule.offset_minutes === minutes ? 'primary' : 'default'}
+                onClick={() => onChange({ ...rule, offset_minutes: minutes })}
               />
             ))}
           </Stack>
@@ -241,6 +241,9 @@ export const NotificationRulesCard = ({ children }: { children: ReactNode }) => 
 );
 
 // Карточка экрана редактирования: черновик правил + «Сохранить уведомления» (PATCH).
+// Черновик сбрасывается перемонтированием по ключу — контрактному виду серверных правил:
+// только когда правила на сервере реально изменились. Перезапрос шаблона после сохранения
+// других секций ключ не меняет, и несохранённые правки уведомлений не теряются.
 export const TemplateNotificationRules = ({
   template,
   hasSchedules,
@@ -252,21 +255,37 @@ export const TemplateNotificationRules = ({
   readOnly: boolean;
   onSaved: () => void;
 }) => {
+  const saved = rulesFromApi(template.notification_rules);
+  return (
+    <TemplateNotificationRulesForm
+      key={JSON.stringify(rulesToApi(saved))}
+      template={template}
+      saved={saved}
+      hasSchedules={hasSchedules}
+      readOnly={readOnly}
+      onSaved={onSaved}
+    />
+  );
+};
+
+const TemplateNotificationRulesForm = ({
+  template,
+  saved,
+  hasSchedules,
+  readOnly,
+  onSaved,
+}: {
+  template: { id: string | number } & Record<string, unknown>;
+  saved: RuleDraft[];
+  hasSchedules: boolean;
+  readOnly: boolean;
+  onSaved: () => void;
+}) => {
   const dataProvider = useDataProvider();
   const notify = useNotify();
-  // Сериализованный контрактный вид серверных правил: черновик сбрасывается, только когда
-  // правила на сервере реально изменились. Сохранение других секций карточки перезапрашивает
-  // шаблон, но несохранённые правки уведомлений при этом не теряются.
-  const serverKey = JSON.stringify(rulesToApi(rulesFromApi(template.notification_rules)));
-  const saved = useMemo(() => rulesFromApi(JSON.parse(serverKey)), [serverKey]);
   const [drafts, setDrafts] = useState<RuleDraft[]>(saved);
   const [serverErrors, setServerErrors] = useState<Record<number, string>>({});
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    setDrafts(saved);
-    setServerErrors({});
-  }, [saved]);
 
   const dirty = !sameRules(drafts, saved);
 
@@ -286,16 +305,13 @@ export const TemplateNotificationRules = ({
       });
       notify('Уведомления сохранены', { type: 'success' });
       onSaved();
-    } catch (e: any) {
-      const code = e?.body?.code;
+    } catch (e) {
       setServerErrors(rowErrorsFromApiError(e, drafts));
-      notify(
-        notificationRuleErrorMessage(code) ?? e?.message ?? 'Не удалось сохранить уведомления',
-        {
-          type: 'error',
-        },
-      );
+      notify(notificationRuleErrorMessage(e, 'Не удалось сохранить уведомления'), {
+        type: 'error',
+      });
       // Правило удалено параллельно / шаблон исчез — перечитываем шаблон.
+      const code = errorCode(e);
       if (code === 'CHECKLIST_NOTIFICATION_RULE_NOT_FOUND' || code === 'TEMPLATE_NOT_FOUND') {
         onSaved();
       }

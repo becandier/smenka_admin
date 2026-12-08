@@ -6,6 +6,7 @@ import type { ComponentType } from 'react';
 import {
   Box,
   Chip,
+  CircularProgress,
   List,
   ListItemButton,
   ListItemIcon,
@@ -22,7 +23,7 @@ import WorkspacePremiumIcon from '@mui/icons-material/WorkspacePremium';
 import AccessTimeIcon from '@mui/icons-material/AccessTime';
 import PaidIcon from '@mui/icons-material/Paid';
 import QuizIcon from '@mui/icons-material/Quiz';
-import type { AppNotification } from './model';
+import type { AppNotification, NotificationPage } from './model';
 import { formatRelativeTime } from './format';
 
 const TYPE_ICONS: Record<string, ComponentType<SvgIconProps>> = {
@@ -42,7 +43,7 @@ const ALERT_TYPES = new Set([
   'subscription_suspended',
 ]);
 
-export const NotificationTypeIcon = ({ type }: { type: string }) => {
+const NotificationTypeIcon = ({ type }: { type: string }) => {
   const Icon = TYPE_ICONS[type] ?? NotificationsNoneIcon;
   return <Icon fontSize="small" color={ALERT_TYPES.has(type) ? 'warning' : 'action'} />;
 };
@@ -138,3 +139,48 @@ export const NotificationList = ({
     ))}
   </List>
 );
+
+// Лента с состояниями «загрузка / ошибка / пусто / список» — для popover и страницы.
+// Ошибка показывается, только если показать нечего: после неудачного повторного запроса
+// react-query сохраняет прежние данные.
+export const NotificationFeed = ({
+  page,
+  isPending,
+  isError,
+  emptyText,
+  orgLabel,
+  onOpen,
+  dense = false,
+}: {
+  page: NotificationPage | null;
+  isPending: boolean;
+  isError: boolean;
+  emptyText: string;
+  orgLabel: (n: AppNotification) => string | null;
+  onOpen: (n: AppNotification) => void;
+  dense?: boolean;
+}) => {
+  const padding = dense ? 2 : 3;
+  if (isPending) {
+    return (
+      <Box sx={{ p: padding + 1, textAlign: 'center' }}>
+        <CircularProgress size={dense ? 24 : 28} />
+      </Box>
+    );
+  }
+  if (!page && isError) {
+    return (
+      <Typography color="text.secondary" sx={{ p: padding }}>
+        Не удалось загрузить уведомления
+      </Typography>
+    );
+  }
+  if (!page || page.items.length === 0) {
+    return (
+      <Typography color="text.secondary" sx={{ p: padding }}>
+        {emptyText}
+      </Typography>
+    );
+  }
+  return <NotificationList items={page.items} orgLabel={orgLabel} onOpen={onOpen} />;
+};

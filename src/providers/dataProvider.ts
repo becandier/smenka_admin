@@ -9,6 +9,10 @@ import {
   compareCategoryNames,
 } from '../resources/adjustmentCategoryUtils';
 import { normalizeDisplayName } from '../utils/memberName';
+import {
+  checklistInstanceRecordId,
+  parseChecklistInstanceRecordId,
+} from '../utils/checklistInstanceId';
 import type { AccessState, FileUploadResult, ReorderInput } from '../resources/knowledge/types';
 import type {
   AdminSubscriptionRow,
@@ -793,7 +797,10 @@ export const dataProvider: DataProvider = {
       });
       return {
         ...result,
-        data: result.data.map((item: any) => ({ ...item, id: `${item.shift_id}:${item.id}` })),
+        data: result.data.map((item: any) => ({
+          ...item,
+          id: checklistInstanceRecordId(item.shift_id, item.id),
+        })),
       };
     }
     if (resource === 'audit-logs') {
@@ -924,10 +931,11 @@ export const dataProvider: DataProvider = {
       // и фото — из уже существующего GET /shifts/{shift_id}/checklists/{instance_id} (детальный
       // эндпоинт не отдаёт сотрудника/точку/тайминги смены — их дотягиваем через уже
       // существующий GET /organizations/{org}/shifts/{shift_id}, как в org-shifts getOne).
-      const [shiftId, instanceId] = id.split(':');
-      if (!shiftId || !instanceId) {
+      const recordId = parseChecklistInstanceRecordId(id);
+      if (!recordId) {
         throw new HttpError('Экземпляр чек-листа не найден', 404, { code: 'NOT_FOUND' });
       }
+      const { shiftId, instanceId } = recordId;
       // Смена — необязательна: обладатель профиля с «Заполненными чек-листами», но без «Журнала
       // смен» получает на неё 403 (access_profiles) — показываем деталь без полей смены.
       const [detail, shift] = await Promise.all([

@@ -7,7 +7,6 @@ import {
   Badge,
   Box,
   Button,
-  CircularProgress,
   Divider,
   IconButton,
   Popover,
@@ -16,69 +15,48 @@ import {
 } from '@mui/material';
 import NotificationsIcon from '@mui/icons-material/Notifications';
 import { BELL_PREVIEW_LIMIT, NOTIFICATIONS_PATH, type AppNotification } from './model';
-import { badgeCount } from './format';
 import {
   useNotificationOrgLabel,
   useNotificationsPage,
   useOpenNotification,
   useUnreadNotificationsCount,
 } from './hooks';
-import { NotificationList } from './NotificationList';
+import { NotificationFeed } from './NotificationList';
 
 const PREVIEW_QUERY = { limit: BELL_PREVIEW_LIMIT, offset: 0, unread: false };
 
 // Содержимое popover монтируется только при открытии — список запрашивается заново на
 // каждое открытие (refetchOnMount при staleTime 0).
-const BellPopoverContent = ({ onClose }: { onClose: () => void }) => {
+const BellPopoverContent = ({
+  onOpen,
+  orgLabel,
+  onAll,
+}: {
+  onOpen: (n: AppNotification) => void;
+  orgLabel: (n: AppNotification) => string | null;
+  onAll: () => void;
+}) => {
   const { page, isPending, isError } = useNotificationsPage(PREVIEW_QUERY);
-  const openNotification = useOpenNotification();
-  const orgLabel = useNotificationOrgLabel();
-  const redirect = useRedirect();
-
-  const open = async (n: AppNotification) => {
-    const target = await openNotification(n);
-    if (target.kind === 'navigate') onClose();
-  };
-
-  let body;
-  if (isPending && !page) {
-    body = (
-      <Box sx={{ p: 3, textAlign: 'center' }}>
-        <CircularProgress size={24} />
-      </Box>
-    );
-  } else if (isError && !page) {
-    body = (
-      <Typography color="text.secondary" sx={{ p: 2 }}>
-        Не удалось загрузить уведомления
-      </Typography>
-    );
-  } else if (!page || page.items.length === 0) {
-    body = (
-      <Typography color="text.secondary" sx={{ p: 2 }}>
-        Уведомлений пока нет
-      </Typography>
-    );
-  } else {
-    body = <NotificationList items={page.items} orgLabel={orgLabel} onOpen={(n) => void open(n)} />;
-  }
-
   return (
     <>
       <Typography variant="subtitle1" sx={{ px: 2, py: 1.5, fontWeight: 600 }}>
         Уведомления
       </Typography>
       <Divider />
-      <Box sx={{ maxHeight: '60vh', overflowY: 'auto' }}>{body}</Box>
+      <Box sx={{ maxHeight: '60vh', overflowY: 'auto' }}>
+        <NotificationFeed
+          page={page}
+          isPending={isPending}
+          isError={isError}
+          emptyText="Уведомлений пока нет"
+          orgLabel={orgLabel}
+          onOpen={onOpen}
+          dense
+        />
+      </Box>
       <Divider />
       <Box sx={{ p: 1, textAlign: 'center' }}>
-        <Button
-          size="small"
-          onClick={() => {
-            onClose();
-            redirect(NOTIFICATIONS_PATH);
-          }}
-        >
+        <Button size="small" onClick={onAll}>
           Все уведомления
         </Button>
       </Box>
@@ -87,9 +65,20 @@ const BellPopoverContent = ({ onClose }: { onClose: () => void }) => {
 };
 
 export const NotificationBell = () => {
-  const count = badgeCount(useUnreadNotificationsCount());
+  const count = useUnreadNotificationsCount() ?? 0;
+  // Хуки прав и навигации — здесь, а не в содержимом popover: колокольчик смонтирован всегда,
+  // и открытие popover не создаёт новых подписок на права.
+  const openNotification = useOpenNotification();
+  const orgLabel = useNotificationOrgLabel();
+  const redirect = useRedirect();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const close = () => setAnchor(null);
   const label = count > 0 ? `Уведомления: ${count} непрочитанных` : 'Уведомления';
+
+  const open = async (n: AppNotification) => {
+    const target = await openNotification(n);
+    if (target.kind === 'navigate') close();
+  };
 
   return (
     <>
@@ -100,7 +89,7 @@ export const NotificationBell = () => {
           onClick={(e) => setAnchor(e.currentTarget)}
           sx={{ color: 'primary.contrastText', mr: 1 }}
         >
-          <Badge badgeContent={count} color="error" max={99} invisible={count === 0}>
+          <Badge badgeContent={count} color="error" max={99}>
             <NotificationsIcon />
           </Badge>
         </IconButton>
@@ -108,7 +97,7 @@ export const NotificationBell = () => {
       <Popover
         open={anchor !== null}
         anchorEl={anchor}
-        onClose={() => setAnchor(null)}
+        onClose={close}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
         slotProps={{
@@ -119,7 +108,16 @@ export const NotificationBell = () => {
           },
         }}
       >
-        {anchor !== null && <BellPopoverContent onClose={() => setAnchor(null)} />}
+        {anchor !== null && (
+          <BellPopoverContent
+            onOpen={(n) => void open(n)}
+            orgLabel={orgLabel}
+            onAll={() => {
+              close();
+              redirect(NOTIFICATIONS_PATH);
+            }}
+          />
+        )}
       </Popover>
     </>
   );
