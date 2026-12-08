@@ -9,10 +9,12 @@ import { PushContext, type PushContextValue } from './context';
 import { loadPushClient, type PushClient } from './firebase';
 import {
   apiErrorCode,
+  isBannerSnoozed,
   parsePushConfig,
   pushDeviceBody,
   pushErrorMessage,
   registeredDeviceId,
+  type PushUiState,
 } from './model';
 import {
   PUSH_STORAGE_KEYS,
@@ -38,22 +40,20 @@ const browserCanPush = (): boolean =>
 const readPermission = (): NotificationPermission =>
   'Notification' in window ? Notification.permission : 'denied';
 
-interface LocalState {
-  registered: boolean;
-  disabledByUser: boolean;
-  bannerDismissedAt: number | null;
-}
+type LocalState = Pick<PushUiState, 'registered' | 'disabledByUser' | 'bannerSnoozed'>;
 
+// Срок отсрочки плашки считается при чтении (а не при рендере): при старте, по «Не сейчас»,
+// при возврате во вкладку и при изменении в другой вкладке.
 const readLocalState = (): LocalState => ({
   registered: getPushDevice() !== null,
   disabledByUser: isPushDisabledByUser(),
-  bannerDismissedAt: getBannerDismissedAt(),
+  bannerSnoozed: isBannerSnoozed(getBannerDismissedAt(), Date.now()),
 });
 
 const sameLocalState = (a: LocalState, b: LocalState): boolean =>
   a.registered === b.registered &&
   a.disabledByUser === b.disabledByUser &&
-  a.bannerDismissedAt === b.bannerDismissedAt;
+  a.bannerSnoozed === b.bannerSnoozed;
 
 // Регистрация и выключение из нескольких вкладок сразу выполняются по очереди (Web Locks):
 // SDK не создаёт два токена, а выключение не перетирается параллельной регистрацией.
@@ -105,6 +105,27 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
   const syncLocal = useCallback(() => {
     const next = readLocalState();
     setLocal((prev) => (sameLocalState(prev, next) ? prev : next));
+  }, []);
+
+  // Разрешение меняют в настройках сайта, не уходя со страницы: Permissions API сообщает об этом
+  // сразу (где поддерживается), остальные браузеры — при возврате во вкладку (ниже).
+  useEffect(() => {
+    if (!('permissions' in navigator)) return;
+    let status: PermissionStatus | null = null;
+    let active = true;
+    const onChange = () => setPermission(readPermission());
+    navigator.permissions.query({ name: 'notifications' }).then(
+      (result) => {
+        if (!active) return;
+        status = result;
+        status.addEventListener('change', onChange);
+      },
+      () => undefined,
+    );
+    return () => {
+      active = false;
+      status?.removeEventListener('change', onChange);
+    };
   }, []);
 
   // Разрешение могли поменять в настройках браузера, состояние — в другой вкладке.

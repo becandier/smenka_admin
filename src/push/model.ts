@@ -114,3 +114,40 @@ export const pushErrorMessage = (error: unknown, fallback: string): string => {
   if (code && error instanceof Error && error.message) return error.message;
   return fallback;
 };
+
+// Состояние push этого браузера для плашки и переключателя (поля PushContextValue).
+export interface PushUiState {
+  // FCM поддерживается браузером и бэк вернул enabled: true.
+  available: boolean;
+  permission: NotificationPermission;
+  registered: boolean;
+  disabledByUser: boolean;
+  // Плашку скрыли «Не сейчас» меньше 7 дней назад (isBannerSnoozed).
+  bannerSnoozed: boolean;
+}
+
+// «Не сейчас» скрывает плашку на 7 дней (mobile.md §6).
+export const BANNER_SNOOZE_MS = 7 * 24 * 60 * 60 * 1000;
+
+// Отметка «в будущем» (часы устройства ушли назад) не прячет плашку бессрочно.
+export const isBannerSnoozed = (dismissedAt: number | null, now: number): boolean => {
+  if (dismissedAt === null) return false;
+  const elapsed = now - dismissedAt;
+  return elapsed >= 0 && elapsed < BANNER_SNOOZE_MS;
+};
+
+// Плашка «Включите уведомления»: push доступен, разрешение ещё не запрашивали (default) и плашку
+// не откладывали. При denied плашки нет — подсказка у переключателя.
+export const shouldShowPushBanner = (state: PushUiState): boolean =>
+  state.available && state.permission === 'default' && !state.bannerSnoozed;
+
+// Переключатель «Push-уведомления в этом браузере» (mobile.md §7): скрыт, если push недоступен
+// (браузер не поддерживает или бэк выключил); запрещено в браузере — неактивен с подсказкой;
+// включён — есть разрешение и устройство зарегистрировано, а пользователь push не выключал.
+export type PushToggleState = 'hidden' | 'denied' | 'on' | 'off';
+
+export const pushToggleState = (state: PushUiState): PushToggleState => {
+  if (!state.available) return 'hidden';
+  if (state.permission === 'denied') return 'denied';
+  return state.permission === 'granted' && state.registered && !state.disabledByUser ? 'on' : 'off';
+};

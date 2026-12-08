@@ -63,6 +63,7 @@ import { TariffErrorAlertBar } from '../subscription/TariffErrorAlert';
 import { ForbiddenNotifier } from '../components/ForbiddenNotifier';
 import { TableLayoutProvider } from '../tableColumns/TableLayoutProvider';
 import { PushProvider } from '../push/PushProvider';
+import { PushBanner } from '../push/PushBanner';
 
 // AppBar — фирменный синий (primary). Лок-ап слева у TitlePortal; на синем фоне —
 // версия -inverse (белая). Бренд-цвета берём из темы, не хардкодом.
@@ -631,6 +632,7 @@ export const Layout = ({ children }: { children: ReactNode }) => (
       <PushProvider>
         <RaLayout appBar={MyAppBar} menu={MyMenu}>
           <SubscriptionBannerBar />
+          <PushBanner />
           <TariffErrorAlertBar />
           <ForbiddenNotifier />
           {children}

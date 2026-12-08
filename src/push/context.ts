@@ -1,15 +1,9 @@
 // Состояние push этого браузера для плашки и переключателя (PushProvider → usePush).
 import { createContext, useContext } from 'react';
+import type { PushUiState } from './model';
 
-export interface PushContextValue {
-  // Браузер поддерживает FCM (isSupported) и бэк вернул enabled: true. false — плашки и
-  // переключателя нет, админка работает как без push.
-  available: boolean;
-  permission: NotificationPermission;
-  // Устройство этого браузера зарегистрировано (device_id сохранён).
-  registered: boolean;
-  disabledByUser: boolean;
-  bannerDismissedAt: number | null;
+// available: false — плашки и переключателя нет, админка работает как без push.
+export interface PushContextValue extends PushUiState {
   // Идёт включение или выключение — кнопки неактивны.
   busy: boolean;
   // Запрос разрешения (только по нажатию) и регистрация устройства.
@@ -27,7 +21,7 @@ export const PushContext = createContext<PushContextValue>({
   permission: 'default',
   registered: false,
   disabledByUser: false,
-  bannerDismissedAt: null,
+  bannerSnoozed: false,
   busy: false,
   enable: noop,
   disable: noop,
