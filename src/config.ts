@@ -26,6 +26,19 @@ export const YANDEX_MAPS_SCRIPT_URL = yandexMapsApiKey
   ? `https://api-maps.yandex.ru/2.1/?apikey=${encodeURIComponent(yandexMapsApiKey)}&lang=ru_RU`
   : null;
 
+// Web-приложение Firebase (проект smenka-6995a) для push-уведомлений (web_push/admin.md §1).
+// Публичные идентификаторы, не секреты: тот же web-конфиг, что у мобилки
+// (smenka_mobile/lib/firebase_options.dart, блок web). Проект один на все окружения, поэтому
+// VITE-переменной нет. Копия — в public/firebase-messaging-sw.js (SW не собирается Vite),
+// совпадение проверяет src/push/serviceWorker.test.ts. VAPID-ключа здесь нет: он приходит с
+// бэка (GET /push/config → web_vapid_key).
+export const FIREBASE_WEB_CONFIG = {
+  apiKey: 'AIzaSyATt0I_8kfVZx7zxbWdVzV7zqLK3hgLrIA',
+  appId: '1:907574232167:web:790c750ddad2e5fd8c40c2',
+  messagingSenderId: '907574232167',
+  projectId: 'smenka-6995a',
+} as const;
+
 const ACCESS_KEY = 'smenka_admin_access_token';
 const REFRESH_KEY = 'smenka_admin_refresh_token';
 const ORG_KEY = 'smenka_admin_current_org';
