@@ -16,6 +16,43 @@ export interface PushClient {
   onForegroundMessage: (listener: () => void) => () => void;
 }
 
+// Сколько ждать установки SW (importScripts с gstatic) — как у SDK для своей регистрации.
+const SW_ACTIVATION_TIMEOUT_MS = 10_000;
+
+// getToken с переданной регистрацией не ждёт активации SW (SDK ждёт только регистрацию, которую
+// создал сам), а pushManager.subscribe без активного SW падает: при первом включении SW ещё
+// устанавливается. navigator.serviceWorker.ready не подходит — он про SW, который управляет
+// страницей, а этот на узком scope ею не управляет. Таймаут не даёт зависшей установке держать
+// блокировку регистрации (PushProvider) бесконечно.
+const whenActive = (registration: ServiceWorkerRegistration): Promise<ServiceWorkerRegistration> =>
+  new Promise((resolve, reject) => {
+    if (registration.active) {
+      resolve(registration);
+      return;
+    }
+    const worker = registration.installing ?? registration.waiting;
+    if (!worker) {
+      reject(new Error('Service worker push-уведомлений не устанавливается'));
+      return;
+    }
+    const finish = (error: Error | null) => {
+      clearTimeout(timer);
+      worker.removeEventListener('statechange', onStateChange);
+      if (error) reject(error);
+      else resolve(registration);
+    };
+    const onStateChange = () => {
+      if (worker.state === 'activated') finish(null);
+      else if (worker.state === 'redundant')
+        finish(new Error('Service worker push-уведомлений не установился'));
+    };
+    const timer = setTimeout(
+      () => finish(new Error('Service worker push-уведомлений не активировался вовремя')),
+      SW_ACTIVATION_TIMEOUT_MS,
+    );
+    worker.addEventListener('statechange', onStateChange);
+  });
+
 const createPushClient = async (): Promise<PushClient | null> => {
   const [appModule, messagingModule] = await Promise.all([
     import('firebase/app'),
@@ -32,6 +69,7 @@ const createPushClient = async (): Promise<PushClient | null> => {
   const swRegistration = (): Promise<ServiceWorkerRegistration> => {
     registration ??= navigator.serviceWorker
       .register(PUSH_SW_PATH, { scope: PUSH_SW_SCOPE })
+      .then(whenActive)
       .catch((error: unknown) => {
         registration = null;
         throw error;
