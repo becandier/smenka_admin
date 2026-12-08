@@ -1,5 +1,8 @@
 // Push-уведомления в браузере админки (web_push/admin.md). Чистый модуль без React и firebase:
 // константы, общие со service worker, разбор ответов API и правила показа плашки/переключателя.
+// Ответы разбираются по форме, а не приводятся типом: бэк делается параллельно, а обёртка
+// useDataProvider после разлогина подменяет ответ заглушкой.
+import { networkErrorMessage } from '../utils/networkError';
 
 // Service worker — путь и scope по умолчанию Firebase SDK (public/firebase-messaging-sw.js).
 export const PUSH_SW_PATH = '/firebase-messaging-sw.js';
@@ -7,3 +10,88 @@ export const PUSH_SW_SCOPE = '/firebase-cloud-messaging-push-scope';
 
 // Тип сообщения SW → окно о нажатии на push. Та же строка — в public/firebase-messaging-sw.js.
 export const PUSH_CLICK_MESSAGE = 'smenka:push-click';
+
+const nonEmptyString = (value: unknown): string | null =>
+  typeof value === 'string' && value !== '' ? value : null;
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+
+// GET /push/config. Без VAPID-ключа подписаться нельзя — такой ответ считается выключенным.
+export interface PushConfig {
+  enabled: boolean;
+  webVapidKey: string | null;
+}
+
+export const parsePushConfig = (raw: unknown): PushConfig => {
+  const r = asRecord(raw);
+  const webVapidKey = nonEmptyString(r.web_vapid_key);
+  return { enabled: r.enabled === true && webVapidKey !== null, webVapidKey };
+};
+
+// Тело POST /push/devices. user_agent — для диагностики, бэк хранит до 512 символов.
+export interface PushDeviceBody {
+  token: string;
+  app: 'admin';
+  platform: 'web';
+  user_agent?: string;
+}
+
+export const USER_AGENT_MAX_LENGTH = 512;
+
+export const pushDeviceBody = (token: string, userAgent: string): PushDeviceBody => {
+  const body: PushDeviceBody = { token, app: 'admin', platform: 'web' };
+  const ua = userAgent.trim().slice(0, USER_AGENT_MAX_LENGTH);
+  if (ua) body.user_agent = ua;
+  return body;
+};
+
+// id устройства из ответа POST /push/devices; null — ответ без id.
+export const registeredDeviceId = (raw: unknown): string | null => nonEmptyString(asRecord(raw).id);
+
+// Устройство этого браузера, сохранённое после регистрации: id — для DELETE при выключении,
+// token — для push_token в POST /auth/logout.
+export interface PushDevice {
+  id: string;
+  token: string;
+}
+
+export const parseStoredPushDevice = (raw: string | null): PushDevice | null => {
+  if (!raw) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const r = asRecord(parsed);
+  const id = nonEmptyString(r.id);
+  const token = nonEmptyString(r.token);
+  return id && token ? { id, token } : null;
+};
+
+// Отметка времени (мс) из localStorage; null — нет или испорчена.
+export const parseStoredTimestamp = (raw: string | null): number | null => {
+  if (!raw) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : null;
+};
+
+// error.code ошибки API (HttpError.body.code, ERROR_FORMAT.md) или null.
+export const apiErrorCode = (error: unknown): string | null => {
+  const body = asRecord(error).body;
+  return nonEmptyString(asRecord(body).code);
+};
+
+// Текст ошибки включения/выключения: сеть — стандартный текст NETWORK_ERROR, ошибка API —
+// сообщение бэка, остальное (FirebaseError, отказ регистрации SW) — общий текст: их message
+// технический и пользователю ничего не говорит.
+export const pushErrorMessage = (error: unknown, fallback: string): string => {
+  const code = apiErrorCode(error);
+  const network = networkErrorMessage(code);
+  if (network) return network;
+  if (code && error instanceof Error && error.message) return error.message;
+  return fallback;
+};

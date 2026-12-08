@@ -3,6 +3,7 @@ import { API_BASE_URL, getAccessToken, getRefreshToken, setTokens, clearTokens }
 import { postJsonRaw } from './httpJson';
 import { fetchWithAuthRetry } from './tokenRefresh';
 import { getCurrentOrgId } from '../config';
+import { clearPushDevice, getPushDevice } from '../push/storage';
 import {
   actionLevel,
   canAccessTarget,
@@ -204,13 +205,22 @@ export const authProvider: AuthProvider = {
 
   logout: async () => {
     const refresh = getRefreshToken();
+    // Push этого браузера (web_push/admin.md §4): бэк удаляет устройство с этим токеном, если
+    // оно принадлежит пользователю refresh-токена. Сессия уже мертва (refresh нет) — сказать
+    // серверу нечего: следующий вход перенесёт устройство на новый аккаунт (upsert по токену).
+    const pushDevice = getPushDevice();
     if (refresh) {
       try {
-        await post('/auth/logout', { refresh_token: refresh });
+        await post('/auth/logout', {
+          refresh_token: refresh,
+          ...(pushDevice ? { push_token: pushDevice.token } : {}),
+        });
       } catch {
         // выход локально даже если бэк недоступен
       }
     }
+    // Разрешение браузера и флаг «выключено пользователем» не трогаем.
+    clearPushDevice();
     clearTokens();
     permissionsCache = null;
   },
