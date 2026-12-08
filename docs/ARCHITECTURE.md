@@ -15,3 +15,32 @@ Feature-код не создаёт `Intl.DateTimeFormat` и не вызывае�
 - `src/utils/geo.ts` — чистая геометрия: `haversineDistanceMeters` (формула идентична бэку, `smenka_back/src/app/utils/geo.py`) и `zonesIntersect(distance, r1, r2) = distance < r1 + r2`. Касание (`distance === r1 + r2`) пересечением не считается.
 - `findIntersectingLocations(candidate, locations, excludeId?)` — точки организации, чья зона пересекается с кандидатом. `excludeId` — id редактируемой точки, чтобы она не попадала в список пересечений сама с собой; при создании точки id ещё нет, исключать нечего.
 - `LocationIntersectionWarning` (`src/resources/workLocations.tsx`) реактивно (react-hook-form `useWatch` на `latitude`/`longitude`/`radius_meters`) пересчитывает список и рендерит `Alert severity="warning"` с перечислением всех пересекающихся точек. Предупреждение не блокирует сохранение — валидацию полей не затрагивает.
+
+# Уведомления пользователя (checklist_notifications)
+
+Лента in-app уведомлений текущего пользователя (`/api/v1/notifications`, адресат — сам пользователь, организация в пути не нужна). Методы — в `providers/dataProvider.ts` (`getNotifications`, `getUnreadNotificationsCount`, `markNotificationRead`, `markAllNotificationsRead`), всё остальное — `src/notifications/`.
+
+- `model.ts` — разбор ответа по форме (`parseNotification`/`parseNotificationPage`/`parseUnreadCount`): после разлогина обёртка `useDataProvider` отдаёт заглушку. Организация уведомления — `organization_id` ответа, иначе `payload.organization_id`.
+- `navigation.ts` — `resolveNotificationTarget(n, permissions, currentOrgId)`: по типу — упорядоченный список экранов-кандидатов, берётся первый, доступный в организации уведомления (`canSeePath`). Нет кандидатов или прав — только отметка прочитанным.
+
+  | type | Экран |
+  |---|---|
+  | `checklist_reminder`, `checklist_overdue` | карточка экземпляра `/checklist-instances/{shift_id}:{checklist_instance_ids[0]}/show`; без права на журнал чек-листов — карточка смены |
+  | `checklist_incomplete` | карточка смены `/org-shifts/{shift_id}/show` (там все чек-листы смены); без права на журнал смен — карточка первого экземпляра |
+  | `subscription_expiring`, `subscription_suspended` | «Тариф» (только полный администратор) |
+  | `shift_manual_changed` | карточка смены |
+  | `payroll_adjustment_changed` | реестр «Начисления» (отдельной карточки нет) |
+  | `test_assigned`, незнакомый тип | без навигации (тест проходят в мобилке) |
+
+  Уведомление другой организации ведёт туда с переключением тем же путём, что `OrgSwitcher` (`selectOrg` → `redirect` → `refresh`), если в ней есть кабинет; иначе — без навигации. Организация не указана (старые типы) — считается текущей. В списке у чужой организации — метка с её названием.
+- `hooks.ts` — общий кэш react-query (`['notifications', …]`). Счётчик непрочитанных опрашивает только колокольчик (`useUnreadNotificationsCount()`): `refetchInterval` 60 с не срабатывает в скрытой вкладке (focusManager = Page Visibility API), при возврате во вкладку — `refetchOnWindowFocus`, фокус окна при видимой вкладке — свой слушатель `focus`. Ошибка — одна нотификация на серию неудач, колокольчик без бейджа. Клик: `POST /read` → инвалидация кэша → навигация.
+- `NotificationBell.tsx` (в `layout/Layout.tsx`, виден всем вошедшим), `NotificationsPage.tsx` (custom route `/notifications` без `RequireAccess`), `NotificationList.tsx` — общий презентационный список. Время — относительное, по времени устройства (`format.ts`).
+
+# Правила уведомлений шаблона чек-листа
+
+Блок «Уведомления» в создании и редактировании шаблона (`resources/checklistNotificationRulesBlock.tsx`), логика — `resources/checklistNotificationRules.ts`: `rulesFromApi` (сортировка по `position`) ↔ `rulesToApi` (порядок = position, `id` только у сохранённых), клиентская валидация (1..1440 мин, дубль `(anchor, offset_minutes, recipient)`, не больше 5), ошибки по `error.code` с подсветкой строк.
+
+- Создание: правила уходят полем `notification_rules` в `POST`.
+- Редактирование: своя кнопка «Сохранить уведомления» — `PATCH` с полным списком. Черновик сбрасывается, только когда правила на сервере реально изменились: сохранение других секций экрана не теряет несохранённые правки.
+- В списке шаблонов индикатор «🔔 N» живёт в столбце «Название» (`notification_rules` или `notification_rules_count`), чтобы не менять сохранённые раскладки таблиц.
+- Настройка `checklist_incomplete_notify` — в карточке «Чек-листы» настроек организации.
