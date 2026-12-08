@@ -3,11 +3,10 @@
 // колокольчик, popover и страница «Уведомления» видели одни и те же данные.
 import { useCallback, useEffect, useRef } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useDataProvider, useNotify, usePermissions, useRedirect } from 'react-admin';
+import { useDataProvider, useNotify, usePermissions } from 'react-admin';
 import { useCurrentOrg } from '../orgContext';
 import type { Permissions } from '../providers/authProvider';
-import { useNavigate } from 'react-router-dom';
-import { useSwitchOrg, type SwitchOrgOptions } from '../utils/useSwitchOrg';
+import { useGoTo, useSwitchOrg, type SwitchOrgOptions } from '../utils/useSwitchOrg';
 import {
   parseNotificationPage,
   parseUnreadCount,
@@ -126,13 +125,12 @@ export const useOpenNotification = (): ((
   const queryClient = useQueryClient();
   const { permissions } = usePermissions<Permissions>();
   const { org } = useCurrentOrg();
-  const redirect = useRedirect();
-  const navigate = useNavigate();
+  const goTo = useGoTo();
   const switchOrg = useSwitchOrg();
   const currentOrgId = org?.id ?? null;
 
   return useCallback(
-    async (n: AppNotification, { replace = false }: SwitchOrgOptions = {}) => {
+    async (n: AppNotification, options?: SwitchOrgOptions) => {
       const target = resolveNotificationTarget(n, permissions, currentOrgId);
       if (!n.is_read) {
         try {
@@ -154,13 +152,12 @@ export const useOpenNotification = (): ((
         }
       }
       if (target.kind === 'navigate') {
-        if (target.switchTo) switchOrg(target.switchTo, target.path, { replace });
-        else if (replace) void navigate(target.path, { replace: true });
-        else redirect(target.path);
+        if (target.switchTo) switchOrg(target.switchTo, target.path, options);
+        else goTo(target.path, options);
       }
       return target;
     },
-    [dataProvider, notify, queryClient, permissions, currentOrgId, redirect, navigate, switchOrg],
+    [dataProvider, notify, queryClient, permissions, currentOrgId, goTo, switchOrg],
   );
 };
 

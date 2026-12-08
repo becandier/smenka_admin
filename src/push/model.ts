@@ -2,16 +2,8 @@
 // константы, общие со service worker, разбор ответов API и правила показа плашки/переключателя.
 // Ответы разбираются по форме, а не приводятся типом: бэк делается параллельно, а обёртка
 // useDataProvider после разлогина подменяет ответ заглушкой.
-import { NOTIFICATIONS_PATH } from '../notifications/model';
+import { NOTIFICATIONS_PATH, asRecord, nonEmptyString } from '../notifications/model';
 import { networkErrorMessage } from '../utils/networkError';
-
-const nonEmptyString = (value: unknown): string | null =>
-  typeof value === 'string' && value !== '' ? value : null;
-
-const asRecord = (value: unknown): Record<string, unknown> =>
-  value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
 
 // Service worker — путь и scope по умолчанию Firebase SDK (public/firebase-messaging-sw.js).
 export const PUSH_SW_PATH = '/firebase-messaging-sw.js';

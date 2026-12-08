@@ -54,7 +54,7 @@ const withPushLock = async <T,>(task: () => Promise<T>): Promise<T> =>
 export const PushProvider = ({ children }: { children: ReactNode }) => {
   const dataProvider = useDataProvider();
   const notify = useNotify();
-  const [canPush] = useState(browserCanPush);
+  const canPush = browserCanPush();
   // Методы dataProvider (через обёртку useDataProvider: 401 разлогинивает) для push/device.ts.
   const api = useMemo<PushDeviceApi>(
     () => ({
@@ -107,7 +107,7 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   // Разрешение меняют в настройках сайта, не уходя со страницы: Permissions API сообщает об этом
-  // сразу (где поддерживается), остальные браузеры — при возврате во вкладку (ниже).
+  // сразу (где поддерживается), остальные браузеры — при возврате во вкладку (onVisibility ниже).
   useEffect(() => {
     if (!('permissions' in navigator)) return;
     let status: PermissionStatus | null = null;
@@ -126,24 +126,6 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
       status?.removeEventListener('change', onChange);
     };
   }, []);
-
-  // Разрешение могли поменять в настройках браузера, состояние — в другой вкладке.
-  useEffect(() => {
-    const onVisibility = () => {
-      if (document.visibilityState !== 'visible') return;
-      setPermission(readPermission());
-      syncLocal();
-    };
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === null || PUSH_STORAGE_KEYS.includes(e.key)) syncLocal();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('storage', onStorage);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('storage', onStorage);
-    };
-  }, [syncLocal]);
 
   // POST /push/devices с токеном этого браузера (push/device.ts); сервер делает upsert по токену
   // и переносит устройство при смене аккаунта.
@@ -184,14 +166,26 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
       });
   }, [autoRegisterAllowed, register, syncLocal]);
 
+  // Возврат во вкладку: разрешение могли поменять в настройках браузера, состояние — в другой
+  // вкладке, давно открытая вкладка регистрируется повторно. Изменения из других вкладок — storage.
   useEffect(() => {
     autoRegister();
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') autoRegister();
+      if (document.visibilityState !== 'visible') return;
+      setPermission(readPermission());
+      syncLocal();
+      autoRegister();
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || PUSH_STORAGE_KEYS.includes(e.key)) syncLocal();
     };
     document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [autoRegister]);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [autoRegister, syncLocal]);
 
   const enable = useCallback(async () => {
     // Системный запрос — строго по нажатию и до любого await: иначе Safari и Firefox его не
