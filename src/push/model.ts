@@ -2,14 +2,8 @@
 // константы, общие со service worker, разбор ответов API и правила показа плашки/переключателя.
 // Ответы разбираются по форме, а не приводятся типом: бэк делается параллельно, а обёртка
 // useDataProvider после разлогина подменяет ответ заглушкой.
+import { NOTIFICATIONS_PATH } from '../notifications/model';
 import { networkErrorMessage } from '../utils/networkError';
-
-// Service worker — путь и scope по умолчанию Firebase SDK (public/firebase-messaging-sw.js).
-export const PUSH_SW_PATH = '/firebase-messaging-sw.js';
-export const PUSH_SW_SCOPE = '/firebase-cloud-messaging-push-scope';
-
-// Тип сообщения SW → окно о нажатии на push. Та же строка — в public/firebase-messaging-sw.js.
-export const PUSH_CLICK_MESSAGE = 'smenka:push-click';
 
 const nonEmptyString = (value: unknown): string | null =>
   typeof value === 'string' && value !== '' ? value : null;
@@ -18,6 +12,31 @@ const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+
+// Service worker — путь и scope по умолчанию Firebase SDK (public/firebase-messaging-sw.js).
+export const PUSH_SW_PATH = '/firebase-messaging-sw.js';
+export const PUSH_SW_SCOPE = '/firebase-cloud-messaging-push-scope';
+
+// Тип сообщения SW → окно о нажатии на push. Та же строка — в public/firebase-messaging-sw.js.
+export const PUSH_CLICK_MESSAGE = 'smenka:push-click';
+
+// Маршрут открытия уведомления по нажатию на push (custom route, push/PushOpenPage.tsx): грузит
+// уведомление по GET /notifications/{id} и ведёт туда же, куда клик в ленте. SW открывает его
+// новым окном (`/#/push/<id>`), если вкладки админки нет; без входа react-admin вернёт на него
+// после логина.
+export const PUSH_OPEN_ROUTE = '/push/:notificationId';
+
+// Путь маршрута открытия; без id — страница «Уведомления».
+export const pushOpenPath = (notificationId: string | null): string =>
+  notificationId ? `/push/${encodeURIComponent(notificationId)}` : NOTIFICATIONS_PATH;
+
+// Сообщение SW о нажатии на push: { type: PUSH_CLICK_MESSAGE, notification_id }. undefined —
+// чужое сообщение (например, служебные сообщения Firebase SDK), null — нажатие без id.
+export const parsePushClickMessage = (data: unknown): string | null | undefined => {
+  const r = asRecord(data);
+  if (r.type !== PUSH_CLICK_MESSAGE) return undefined;
+  return nonEmptyString(r.notification_id);
+};
 
 // GET /push/config. Без VAPID-ключа подписаться нельзя — такой ответ считается выключенным.
 export interface PushConfig {

@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useDataProvider, useNotify } from 'react-admin';
+import { useRefreshNotifications } from '../notifications/hooks';
 import { PushContext, type PushContextValue } from './context';
 import { loadPushClient, type PushClient } from './firebase';
 import {
@@ -89,6 +90,14 @@ export const PushProvider = ({ children }: { children: ReactNode }) => {
     };
   }, [vapidKey]);
   const available = client !== null && vapidKey !== null;
+
+  // Вкладка видна — SDK в SW не показывает push, а передаёт сообщение сюда (admin.md §3):
+  // колокольчик перечитывает счётчик сразу.
+  const refreshNotifications = useRefreshNotifications();
+  useEffect(
+    () => (client ? client.onForegroundMessage(refreshNotifications) : undefined),
+    [client, refreshNotifications],
+  );
 
   const [permission, setPermission] = useState(readPermission);
   const [local, setLocal] = useState(readLocalState);
