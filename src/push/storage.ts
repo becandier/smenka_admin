@@ -16,6 +16,8 @@ const DEVICE_KEY = 'smenka_admin_push_device';
 // Кто из пользователей выключил push переключателем (model.ts → parsePushDisabledUsers): для них
 // автоматическая регистрация не выполняется. Переживает выход.
 const DISABLED_USERS_KEY = 'smenka_admin_push_disabled_users';
+// Отписка не удалась, а записи устройства нет (device.ts → PushDeviceRecord.hasOrphanUnsubscribe).
+const ORPHAN_UNSUBSCRIBE_KEY = 'smenka_admin_push_unsubscribe_pending';
 // Когда нажали «Не сейчас» на плашке (мс).
 const BANNER_DISMISSED_KEY = 'smenka_admin_push_banner_dismissed_at';
 
@@ -38,6 +40,11 @@ export const pushDeviceRecord: PushDeviceRecord = {
   getDevice: getPushDevice,
   setDevice: setPushDevice,
   clearDevice: clearPushDevice,
+  hasOrphanUnsubscribe: () => localStorage.getItem(ORPHAN_UNSUBSCRIBE_KEY) !== null,
+  setOrphanUnsubscribe: (pending) => {
+    if (pending) localStorage.setItem(ORPHAN_UNSUBSCRIBE_KEY, '1');
+    else localStorage.removeItem(ORPHAN_UNSUBSCRIBE_KEY);
+  },
 };
 
 // Кто вошёл в этом браузере сейчас — по токену в хранилище, а не по кэшу профиля (device.ts).

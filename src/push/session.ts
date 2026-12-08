@@ -1,7 +1,7 @@
 // Push при смене сессии (правила для обоих клиентов, web_push/STATUS.md): выход — в том числе
 // вход поверх живой сессии — и повтор отписки, которую выход не дописал. Для authProvider и
 // main.tsx; firebase грузится, только если в браузере есть SW push (push когда-то включали).
-import { finishPushUnsubscribe } from './device';
+import { finishPushUnsubscribe, needsUnsubscribe } from './device';
 import { loadPushClient, withPushLock } from './firebase';
 import { PUSH_SW_SCOPE, type PushDevice } from './model';
 import { getPushDevice, pushDeviceRecord, setPushDevice } from './storage';
@@ -11,11 +11,12 @@ const pushRegistration = async (): Promise<ServiceWorkerRegistration | undefined
 
 // Отписка браузера от FCM под блокировкой push. SW нашего scope нет — push здесь не включали:
 // SDK не грузим (deleteToken без регистрации зарегистрировал бы SW сам), отписывать нечего.
-// Сбой deleteToken (сеть) — запись устройства остаётся с пометкой unsubscribe (device.ts).
+// Сбой deleteToken (сеть) — запись устройства остаётся с пометкой unsubscribe, а без записи
+// ставится отдельная пометка (device.ts).
 // onlyPending — повтор: под блокировкой отписка уже могла пройти (выход в этой же вкладке).
 const unsubscribeBrowser = ({ onlyPending }: { onlyPending: boolean }): Promise<void> =>
   withPushLock(async () => {
-    if (onlyPending && !getPushDevice()?.unsubscribe) return;
+    if (onlyPending && !needsUnsubscribe(pushDeviceRecord)) return;
     const client = (await pushRegistration()) ? await loadPushClient() : null;
     await finishPushUnsubscribe({ client, record: pushDeviceRecord });
   });
@@ -47,6 +48,6 @@ export const finishPushLogout = (): void => {
 // Повтор отписки, которую не дописал прошлый выход: при открытии админки и после входа.
 // Регистрация следующего входа тоже начинает с неё (device.ts → registerPushDevice).
 export const retryPendingPushUnsubscribe = async (): Promise<void> => {
-  if (!getPushDevice()?.unsubscribe) return;
+  if (!needsUnsubscribe(pushDeviceRecord)) return;
   await unsubscribeBrowser({ onlyPending: true });
 };

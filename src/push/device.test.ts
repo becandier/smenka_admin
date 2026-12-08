@@ -20,9 +20,10 @@ class FakeHttpError extends Error {
 }
 
 const memoryStore = (
-  initial: { device?: PushDevice | null; disabled?: boolean } = {},
+  initial: { device?: PushDevice | null; disabled?: boolean; orphan?: boolean } = {},
 ): PushDeviceStore & { state: { device: PushDevice | null; disabled: boolean } } => {
   const state = { device: initial.device ?? null, disabled: initial.disabled ?? false };
+  let orphan = initial.orphan ?? false;
   return {
     state,
     getDevice: () => state.device,
@@ -31,6 +32,10 @@ const memoryStore = (
     },
     clearDevice: () => {
       state.device = null;
+    },
+    hasOrphanUnsubscribe: () => orphan,
+    setOrphanUnsubscribe: (pending) => {
+      orphan = pending;
     },
     isDisabledByUser: () => state.disabled,
     setDisabledByUser: (disabled) => {
@@ -191,6 +196,32 @@ describe('registerPushDevice', () => {
     expect(store.state.device).toEqual(pending);
   });
 
+  it('пометка «нужна отписка» без записи — сначала deleteToken, пометка снята, потом регистрация', async () => {
+    const client = fakeClient();
+    const order: string[] = [];
+    client.deleteToken.mockImplementationOnce(() => {
+      order.push('deleteToken');
+      return Promise.resolve();
+    });
+    client.getToken.mockImplementationOnce(() => {
+      order.push('getToken');
+      return Promise.resolve('new-token');
+    });
+    const store = memoryStore({ orphan: true });
+    expect(await registerPushDevice(registerArgs({ client, store }))).toBe(true);
+    expect(order).toEqual(['deleteToken', 'getToken']);
+    expect(store.hasOrphanUnsubscribe()).toBe(false);
+  });
+
+  it('пометка без записи, отписка снова не удалась — регистрации нет, пометка остаётся', async () => {
+    const client = fakeClient();
+    client.deleteToken.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const store = memoryStore({ orphan: true });
+    await expect(registerPushDevice(registerArgs({ client, store }))).rejects.toThrow();
+    expect(client.getToken).not.toHaveBeenCalled();
+    expect(store.hasOrphanUnsubscribe()).toBe(true);
+  });
+
   it('зависший getToken отпускает блокировку по таймауту', async () => {
     const client = fakeClient();
     client.getToken.mockReturnValueOnce(new Promise<string>(() => undefined));
@@ -249,6 +280,8 @@ describe('disablePushDevice', () => {
     const store = memoryStore({ device: own });
     await disablePushDevice(disableArgs(store, { client }));
     expect(store.state).toEqual({ device: null, disabled: true });
+    // Запись стёрта, браузер ещё подписан: отписка повторится (session.ts).
+    expect(store.hasOrphanUnsubscribe()).toBe(true);
   });
 
   it('устройства нет (не регистрировалось) — только флаг и отписка', async () => {
@@ -330,5 +363,22 @@ describe('finishPushUnsubscribe (выход)', () => {
     const client = fakeClient();
     await finishPushUnsubscribe({ client, record: memoryStore() });
     expect(client.deleteToken).toHaveBeenCalled();
+  });
+
+  it('записи нет и deleteToken упал — отдельная пометка «нужна отписка» для повтора', async () => {
+    const client = fakeClient();
+    client.deleteToken.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const store = memoryStore();
+    await expect(finishPushUnsubscribe({ client, record: store })).rejects.toThrow();
+    expect(store.hasOrphanUnsubscribe()).toBe(true);
+    expect(store.state.device).toBeNull();
+  });
+
+  it('повтор по пометке без записи прошёл — пометка снята', async () => {
+    const client = fakeClient();
+    const store = memoryStore({ orphan: true });
+    await finishPushUnsubscribe({ client, record: store });
+    expect(client.deleteToken).toHaveBeenCalledOnce();
+    expect(store.hasOrphanUnsubscribe()).toBe(false);
   });
 });

@@ -28,7 +28,15 @@ export interface PushDeviceRecord {
   getDevice: () => PushDevice | null;
   setDevice: (device: PushDevice) => void;
   clearDevice: () => void;
+  // Отписка не удалась, а записи устройства нет (выход во время регистрации, которая дошла до бэка,
+  // но запись сохранить не успела): отдельная пометка без id и владельца.
+  hasOrphanUnsubscribe: () => boolean;
+  setOrphanUnsubscribe: (pending: boolean) => void;
 }
+
+// Отписка браузера, которую не дописал прошлый выход: запись с пометкой или пометка без записи.
+export const needsUnsubscribe = (record: PushDeviceRecord): boolean =>
+  record.getDevice()?.unsubscribe === true || record.hasOrphanUnsubscribe();
 
 // Запись устройства и флаг «выключено» пользователя userId (push/storage.ts → pushDeviceStoreFor).
 export interface PushDeviceStore extends PushDeviceRecord {
@@ -46,8 +54,9 @@ interface SessionArgs {
 
 // Отписка браузера от FCM после выхода (и перед регистрацией, если прошлый выход её не дописал:
 // иначе getToken вернул бы тот же токен, и устройство прежнего владельца перешло бы к новому без
-// его ведома). Сбой — исключение, запись остаётся с пометкой unsubscribe для повтора. Запись без
-// пометки — живая регистрация следующего входа: её токен не трогаем.
+// его ведома). Сбой — исключение, запись остаётся с пометкой unsubscribe для повтора, а без записи
+// ставится отдельная пометка. Запись без пометки — живая регистрация следующего входа: её токен не
+// трогаем.
 export const finishPushUnsubscribe = async ({
   client,
   record,
@@ -60,8 +69,16 @@ export const finishPushUnsubscribe = async ({
 }): Promise<void> => {
   const device = record.getDevice();
   if (device && !device.unsubscribe) return;
-  if (client) await withTimeout(client.deleteToken(), timeoutMs, 'deleteToken');
+  if (client) {
+    try {
+      await withTimeout(client.deleteToken(), timeoutMs, 'deleteToken');
+    } catch (error) {
+      if (!device) record.setOrphanUnsubscribe(true);
+      throw error;
+    }
+  }
   if (device) record.clearDevice();
+  record.setOrphanUnsubscribe(false);
 };
 
 // getToken → POST /push/devices {token, app: admin, platform: web} → сохранить {id, token, owner}.
@@ -90,7 +107,7 @@ export const registerPushDevice = async ({
   const current = () => sessionUserId() === userId;
   if (!current()) return false;
   if (!explicit && store.isDisabledByUser()) return false;
-  if (store.getDevice()?.unsubscribe) {
+  if (needsUnsubscribe(store)) {
     await finishPushUnsubscribe({ client, record: store, timeoutMs });
     if (!current()) return false;
   }

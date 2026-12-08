@@ -25,9 +25,12 @@ vi.mock('../push/firebase', () => {
 });
 
 import { authProvider } from './authProvider';
-import { loadPushClient } from '../push/firebase';
+import { registerPushDevice } from '../push/device';
+import { loadPushClient, withPushLock } from '../push/firebase';
+import { currentSessionUserId, pushDeviceStoreFor } from '../push/storage';
 
 const DEVICE_KEY = 'smenka_admin_push_device';
+const ORPHAN_KEY = 'smenka_admin_push_unsubscribe_pending';
 const device = { id: 'dev-1', token: 'fcm-token', owner: 'u1' };
 
 const memoryStorage = () => {
@@ -130,6 +133,44 @@ describe('authProvider.logout и push', () => {
     await vi.waitFor(() => expect(client.deleteToken).toHaveBeenCalledOnce());
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(storedDevice()).toEqual({ ...device, unsubscribe: true });
+  });
+
+  it('выход во время регистрации, дошедшей до бэка, и сбой deleteToken — пометка без записи, повтор после входа', async () => {
+    storage.removeItem(DEVICE_KEY);
+    storage.setItem('smenka_admin_access_token', `h.${btoa(JSON.stringify({ sub: 'u1' }))}.s`);
+    client.getToken.mockResolvedValue('fcm-new');
+    let answerPost = (): void => undefined;
+    const api = {
+      registerPushDevice: () =>
+        new Promise<unknown>((resolve) => {
+          answerPost = () => resolve({ id: 'dev-2' });
+        }),
+      deletePushDevice: () => Promise.resolve(null),
+    };
+    const registering = withPushLock(() =>
+      registerPushDevice({
+        client,
+        vapidKey: 'BKey',
+        api,
+        store: pushDeviceStoreFor('u1'),
+        userAgent: '',
+        explicit: false,
+        userId: 'u1',
+        sessionUserId: currentSessionUserId,
+      }),
+    );
+    await vi.waitFor(() => expect(client.getToken).toHaveBeenCalled());
+    client.deleteToken.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await authProvider.logout({});
+    answerPost();
+    // POST прошёл, но сессии уже нет — запись не сохранена; отписка выхода ждала блокировку.
+    await expect(registering).resolves.toBe(false);
+    await vi.waitFor(() => expect(storage.getItem(ORPHAN_KEY)).toBe('1'));
+    expect(storedDevice()).toBeNull();
+
+    await authProvider.login({ username: 'b@example.com', password: 'secret' });
+    await vi.waitFor(() => expect(storage.getItem(ORPHAN_KEY)).toBeNull());
+    expect(client.deleteToken).toHaveBeenCalledTimes(2);
   });
 
   it('push в браузере не включали (нет SW) — SDK не грузится', async () => {
