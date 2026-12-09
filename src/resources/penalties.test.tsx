@@ -3,10 +3,7 @@
 // Клики (диалоги) здесь не проверить — диалог назначения проверен через penaltySubmitData
 // (penaltyForm.test.ts) и вручную в браузере.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient } from '@tanstack/react-query';
-import { AdminContext, ResourceContextProvider, memoryStore, type DataProvider } from 'react-admin';
+import type { DataProvider } from 'react-admin';
 
 const access = vi.hoisted(() => ({ readOnly: false, hasFines: true }));
 const fetchMock = vi.hoisted(() => vi.fn());
@@ -27,8 +24,15 @@ vi.mock('../config', async (importOriginal) => ({
 
 import { PenaltyList } from './penalties';
 import { penaltySubmitData } from './penaltyForm';
-import { i18nProvider } from '../i18n';
 import { dataProvider } from '../providers/dataProvider';
+import {
+  buttonLabels,
+  htmlText as text,
+  renderListPage,
+  silenceServerLayoutEffectWarnings,
+  tableHeaders as headers,
+  tableRows as bodyRows,
+} from '../testing/renderListPage';
 
 const penalty = (raw: Record<string, unknown>) => ({
   id: 'p1',
@@ -61,54 +65,11 @@ const ROWS = [
   penalty({ id: 'p3', reason: 'Снятый', is_deleted: true }),
 ];
 
-const render = (url = '/penalties', rows: unknown[] = ROWS) => {
-  const queryClient = new QueryClient();
-  queryClient.setQueryDefaults(['auth', 'checkAuth'], { initialData: true });
-  queryClient.setQueryDefaults(['penalties', 'getList'], {
-    initialData: { data: rows, total: rows.length },
-  });
-  const html = renderToStaticMarkup(
-    <MemoryRouter initialEntries={[url]}>
-      <AdminContext
-        dataProvider={{} as DataProvider}
-        queryClient={queryClient}
-        i18nProvider={i18nProvider}
-        store={memoryStore({ locale: 'ru' })}
-      >
-        <ResourceContextProvider value="penalties">
-          <PenaltyList />
-        </ResourceContextProvider>
-      </AdminContext>
-    </MemoryRouter>,
-  );
-  return { html, queryClient };
-};
-
-const text = (html: string): string =>
-  html
-    .replace(/<style[^>]*>.*?<\/style>/g, '')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-const headers = (html: string): string[] =>
-  [...html.matchAll(/<th[^>]*>(.*?)<\/th>/g)].map((m) => text(m[1])).filter((t) => t !== '');
-const bodyRows = (html: string): string[][] => {
-  const body = html.slice(html.indexOf('<tbody'));
-  return [...body.matchAll(/<tr[^>]*>(.*?)<\/tr>/g)].map((row) =>
-    [...row[1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((cell) => text(cell[1])),
-  );
-};
+const render = (url = '/penalties', rows: unknown[] = ROWS) =>
+  renderListPage('penalties', <PenaltyList />, rows, url);
 const count = (html: string, needle: string): number => html.split(needle).length - 1;
 
-// Рендер в строку предупреждает о каждом useLayoutEffect (роутер, MUI) — шум, а не дефект;
-// прочие ошибки консоли проходят как есть.
-const consoleError = console.error.bind(console);
-vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-  if (typeof args[0] === 'string' && args[0].includes('useLayoutEffect does nothing on the server'))
-    return;
-  consoleError(...args);
-});
+silenceServerLayoutEffectWarnings();
 
 beforeEach(() => {
   access.readOnly = false;
@@ -170,6 +131,12 @@ describe('PenaltyList: действия', () => {
     expect(html).toContain('Восстановить');
     expect(html).toContain('Столбцы');
     const raw = render().html;
+    // Панель — тот же порядок, что у «Начислений».
+    expect(buttonLabels(raw).slice(0, 3)).toEqual([
+      'Добавить фильтр',
+      'Назначить штраф',
+      'Столбцы',
+    ]);
     expect(count(raw, 'aria-label="Исправить"')).toBe(2);
     expect(count(raw, 'aria-label="Удалить штраф"')).toBe(2);
   });

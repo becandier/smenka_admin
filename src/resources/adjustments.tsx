@@ -6,6 +6,7 @@ import {
   FunctionField,
   SelectInput,
   DateInput,
+  FilterButton,
   ListContextProvider,
   TopToolbar,
   useDataProvider,
@@ -782,9 +783,12 @@ const AdjustmentListActions = () => {
   const refresh = useRefresh();
   const isReadOnly = useSectionReadOnly('payroll');
   const [open, setOpen] = useState(false);
-  // «Столбцы» (table_column_settings) — всегда, в том числе в read-only.
+  // «Добавить фильтр» — фильтры не alwaysOn («С даты», «По дату», «Тип», «Категория»);
+  // «Столбцы» (table_column_settings) — всегда, в том числе в read-only. Порядок кнопок —
+  // как на странице «Штрафы».
   return (
     <TopToolbar>
+      <FilterButton />
       {!isReadOnly && (
         <Button startIcon={<AddIcon />} onClick={() => setOpen(true)}>
           Добавить начисление
