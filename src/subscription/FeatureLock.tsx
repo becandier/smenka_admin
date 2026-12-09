@@ -19,11 +19,13 @@ import { usePlans } from './usePlans';
 // Заголовок замка из витрины GET /plans (tariff_start/admin.md п.3): «Доступно на тарифах
 // Стандарт и Премиум» — какие тарифы открывают фичу, решают данные, а не код. Хук вызывается
 // только у запертых кнопок (см. LockedFeatureButton), у открытых витрина не запрашивается.
-// Пока витрина грузится — пустой заголовок, а не фолбэк «Недоступно на вашем тарифе», который
-// через мгновение сменился бы названиями тарифов.
-const useLockTitle = (feature: keyof PlanFeatures): string => {
+// Пока витрина грузится или не загрузилась, title — нейтральное «Недоступно на вашем тарифе»
+// (диалог и заглушка не остаются без заголовка); tooltip в загрузке пустой — подсказка
+// при наведении не должна мигать фолбэком.
+const useLockTitle = (feature: keyof PlanFeatures): { title: string; tooltip: string } => {
   const { plans, loading } = usePlans();
-  return loading ? '' : featureAvailabilityTitle(plans, feature);
+  const title = featureAvailabilityTitle(plans, feature);
+  return { title, tooltip: loading ? '' : title };
 };
 
 // Диалог замка (admin.md, «Гейтинг функций тарифа»): апсейл, а не сухая ошибка — со ссылкой
@@ -110,7 +112,7 @@ const LockedFeatureButton = ({
   children: ReactElement;
 }) => {
   const [dialogOpen, setDialogOpen] = useState(false);
-  const title = useLockTitle(feature);
+  const { title, tooltip } = useLockTitle(feature);
 
   const handleWrapperClick = (e: MouseEvent<HTMLSpanElement>): void => {
     e.preventDefault();
@@ -120,7 +122,7 @@ const LockedFeatureButton = ({
 
   return (
     <>
-      <Tooltip title={title}>
+      <Tooltip title={tooltip}>
         {/* span-обёртка — стандартный приём MUI Tooltip/клика поверх disabled-кнопки:
             у disabled-элемента события мыши не всплывают, слушатель вешаем на обёртку. */}
         <span onClick={handleWrapperClick} style={{ display: 'inline-flex' }}>
@@ -149,10 +151,10 @@ export const LockedIconButton = ({
   feature: keyof PlanFeatures;
 }) => {
   const [open, setOpen] = useState(false);
-  const title = useLockTitle(feature);
+  const { title, tooltip } = useLockTitle(feature);
   return (
     <>
-      <Tooltip title={title}>
+      <Tooltip title={tooltip}>
         <span onClick={() => setOpen(true)} style={{ display: 'inline-flex' }}>
           <IconButton size="small" aria-label={ariaLabel} disabled>
             <LockIcon fontSize="small" />
@@ -175,7 +177,7 @@ export const LockedIconButton = ({
 // «скоро»» — текст сразу объясняет, чего не хватает и что делать. Какие тарифы открывают
 // фичу — из витрины (useLockTitle), а не «Премиум» в коде.
 export const PlanRequiredScreen = ({ feature }: { feature: keyof PlanFeatures }) => {
-  const title = useLockTitle(feature);
+  const { title } = useLockTitle(feature);
   return (
     <Box sx={{ p: 3, textAlign: 'center' }}>
       <LockIcon sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }} />

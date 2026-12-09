@@ -62,7 +62,15 @@ const PeriodOptionCard = ({
     }}
   >
     <Stack spacing={0.5}>
-      <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
+      {/* flexWrap: в узкой колонке (три тарифа в ряд) бейдж уходит под срок, а не сжимает его. */}
+      <Stack
+        direction="row"
+        spacing={1}
+        alignItems="center"
+        justifyContent="space-between"
+        flexWrap="wrap"
+        useFlexGap
+      >
         <Typography variant="subtitle2">{monthsLabel(option.months)}</Typography>
         {recommended && <Chip size="small" color="primary" label="Выгоднее всего" />}
       </Stack>
@@ -102,6 +110,9 @@ export const BillingExtendCards = ({
 }) => {
   const groups = useMemo(() => groupByPlan(options.extend), [options.extend]);
   if (groups.length === 0) return null;
+  // На ноутбуке тарифы — колонками в один ряд (до трёх: 12/6/4), чтобы три тарифа не
+  // раскладывались 2+1; с четырёх и больше — переносом по три. На телефоне — столбиком.
+  const mdColumns = 12 / Math.min(groups.length, 3);
 
   return (
     <Card>
@@ -111,7 +122,7 @@ export const BillingExtendCards = ({
         </Typography>
         <Grid container spacing={2}>
           {groups.map((group) => (
-            <Grid item xs={12} md={6} key={group.planCode}>
+            <Grid item xs={12} md={mdColumns} key={group.planCode}>
               <Stack spacing={1}>
                 <Stack direction="row" spacing={1} alignItems="center">
                   <Typography variant="subtitle1">{group.planName}</Typography>

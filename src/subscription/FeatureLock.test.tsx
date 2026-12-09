@@ -66,6 +66,20 @@ describe('тарифный замок', () => {
     expect(screen).toContain('Функция «Штрафы» недоступна на вашем текущем тарифе.');
   });
 
+  it('витрина ещё грузится — заглушка с нейтральным заголовком, тултип пустой', () => {
+    // Витрина в кэше другого ресурса — запрос plans в состоянии загрузки.
+    const pending = (node: ReactElement): string => renderListPage('noop', node, []).html;
+    const screen = htmlText(pending(<PlanRequiredScreen feature="fines" />));
+    expect(screen).toContain('Недоступно на вашем тарифе');
+    const button = pending(
+      <FeatureLockButton locked feature="fines">
+        <Button>Назначить штраф</Button>
+      </FeatureLockButton>,
+    );
+    expect(button).toMatch(DISABLED_BUTTON);
+    expect(button).not.toMatch(/aria-label="[^"]+"/);
+  });
+
   it('витрина пустая — нейтральный текст без названия тарифа', () => {
     const screen = htmlText(render(<PlanRequiredScreen feature="fines" />, []));
     expect(screen).toContain('Недоступно на вашем тарифе');
