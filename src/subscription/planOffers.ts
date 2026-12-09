@@ -11,15 +11,16 @@ import type { PlanFeatures, PlanLimits, PlanRow } from './SubscriptionContext';
 export const plansByPrice = (plans: readonly PlanRow[]): PlanRow[] =>
   [...plans].sort((a, b) => a.price_minor - b.price_minor || a.sort_order - b.sort_order);
 
-// «Премиум» · «Стандарт и Премиум» · «Старт, Стандарт и Премиум».
-const joinNames = (names: string[]): string =>
-  names.length <= 1
-    ? names.join('')
-    : `${names.slice(0, -1).join(', ')} и ${names[names.length - 1]}`;
+// Подпись платной фичи в тексте замка: «Функция «Штрафы» недоступна…».
+export const FEATURE_LABELS: Record<keyof PlanFeatures, string> = {
+  fines: 'Штрафы',
+  test_import: 'Импорт теста из JSON',
+};
 
-// Заголовок замка (тултип, диалог, заглушка): «Доступно на тарифах Стандарт и Премиум» —
-// активные тарифы с фичей по возрастанию цены. Витрина ещё не загрузилась или ни один тариф
-// фичу не даёт — нейтральный текст без названия тарифа, а не выдуманный «Премиум».
+// Заголовок замка (тултип, диалог, заглушка): «Доступно на тарифе Премиум», «Доступно на
+// тарифах Стандарт и Премиум», «… Старт, Стандарт и Премиум» —
+// активные тарифы с фичей по возрастанию цены. Витрина не загрузилась (ошибка) или ни один
+// тариф фичу не даёт — нейтральный текст без названия тарифа, а не выдуманный «Премиум».
 export const featureAvailabilityTitle = (
   plans: readonly PlanRow[],
   feature: keyof PlanFeatures,
@@ -30,12 +31,13 @@ export const featureAvailabilityTitle = (
   if (names.length === 0) return 'Недоступно на вашем тарифе';
   return names.length === 1
     ? `Доступно на тарифе ${names[0]}`
-    : `Доступно на тарифах ${joinNames(names)}`;
+    : `Доступно на тарифах ${names.slice(0, -1).join(', ')} и ${names[names.length - 1]}`;
 };
 
 // Подсказка под исчерпанным лимитом: самый дешёвый тариф, где лимит больше текущего
-// использования (нужно добавить ещё одного) или лимита нет вовсе. `action` — «Добавить новую
-// точку», «Добавить нового сотрудника».
+// использования (нужно добавить ещё одного) или лимита нет вовсе — то же правило, что у текста
+// PLAN_LIMIT_REACHED на бэке (tariff_start/backend.md), поэтому по цене текущего тарифа не
+// фильтруем. `action` — «Добавить новую точку», «Добавить нового сотрудника».
 export const limitReachedHint = (
   plans: readonly PlanRow[],
   limit: keyof PlanLimits,
@@ -63,11 +65,7 @@ export interface UpgradeOffer {
 // выкатки, фолбэк на одиночный `upgrade`. Показываем только доступные варианты с кодом
 // целевого тарифа: без кода checkout отправить нечего.
 export const upgradeOffers = (options: BillingOptions): UpgradeOffer[] => {
-  const source = Array.isArray(options.upgrades)
-    ? options.upgrades
-    : options.upgrade
-      ? [options.upgrade]
-      : [];
+  const source = options.upgrades ?? (options.upgrade ? [options.upgrade] : []);
   return source.flatMap((u) =>
     u.available && u.to_plan_code
       ? [

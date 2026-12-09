@@ -84,11 +84,7 @@ const TestTemplateListActions = () => {
     <TopToolbar>
       {!isReadOnly && (
         <>
-          <FeatureLockButton
-            locked={!hasImport}
-            feature="test_import"
-            featureLabel="Импорт теста из JSON"
-          >
+          <FeatureLockButton locked={!hasImport} feature="test_import">
             <Button size="small" startIcon={<UploadFileIcon />} onClick={() => setImportOpen(true)}>
               Импорт из JSON
             </Button>
@@ -119,11 +115,7 @@ const TestTemplateEmpty = () => {
       </Typography>
       {!isReadOnly && (
         <Stack direction="row" spacing={2} justifyContent="center">
-          <FeatureLockButton
-            locked={!hasImport}
-            feature="test_import"
-            featureLabel="Импорт теста из JSON"
-          >
+          <FeatureLockButton locked={!hasImport} feature="test_import">
             <Button
               variant="outlined"
               startIcon={<UploadFileIcon />}

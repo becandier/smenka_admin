@@ -1,61 +1,20 @@
 // Тексты апсейла и варианты апгрейда из данных (tariff_start/admin.md, «Проверка»).
 import { describe, expect, it } from 'vitest';
 import { PLAN_CODE_LABELS, planCodeLabel, planCountsLabel, planNameOf } from '../utils/format';
-import type { BillingOptions, BillingUpgradeOption } from './billingTypes';
 import {
   featureAvailabilityTitle,
   limitReachedHint,
   plansByPrice,
   upgradeOffers,
 } from './planOffers';
-import type { PlanRow } from './SubscriptionContext';
-
-// Витрина после tariff_start/backend.md: Старт → Стандарт (+штрафы) → Премиум.
-const START: PlanRow = {
-  code: 'start',
-  name: 'Старт',
-  price_minor: 250000,
-  currency: 'RUB',
-  limits: { max_employees: 5, max_locations: 1 },
-  features: { fines: false, test_import: false },
-  sort_order: 5,
-};
-const STANDARD: PlanRow = {
-  code: 'standard',
-  name: 'Стандарт',
-  price_minor: 500000,
-  currency: 'RUB',
-  limits: { max_employees: 15, max_locations: 3 },
-  features: { fines: true, test_import: false },
-  sort_order: 10,
-};
-const PREMIUM: PlanRow = {
-  code: 'premium',
-  name: 'Премиум',
-  price_minor: 1000000,
-  currency: 'RUB',
-  limits: { max_employees: null, max_locations: null },
-  features: { fines: true, test_import: true },
-  sort_order: 20,
-};
-// Нарочно не по порядку: порядок задают цена и sort_order, а не порядок ответа.
-const PLANS = [PREMIUM, START, STANDARD];
-
-const upgrade = (raw: Partial<BillingUpgradeOption>): BillingUpgradeOption => ({
-  available: true,
-  reason: null,
-  from_plan_code: 'start',
-  months_remaining: 2,
-  current_period_end: '2027-02-01T00:00:00Z',
-  ...raw,
-});
-
-const options = (raw: Partial<BillingOptions>): BillingOptions => ({
-  currency: 'RUB',
-  current_plan_code: 'start',
-  extend: [],
-  ...raw,
-});
+import {
+  PLANS,
+  PREMIUM,
+  STANDARD,
+  START,
+  billingOptions as options,
+  upgradeOption as upgrade,
+} from '../testing/planFixtures';
 
 describe('названия тарифов', () => {
   it('карта-фолбэк знает Старт', () => {
@@ -168,13 +127,13 @@ describe('upgradeOffers', () => {
         planCode: 'standard',
         planName: 'Стандарт',
         amountMinor: 500000,
-        currentPeriodEnd: '2027-02-01T00:00:00Z',
+        currentPeriodEnd: '2027-02-01T12:00:00Z',
       },
       {
         planCode: 'premium',
         planName: 'Премиум',
         amountMinor: 1500000,
-        currentPeriodEnd: '2027-02-01T00:00:00Z',
+        currentPeriodEnd: '2027-02-01T12:00:00Z',
       },
     ]);
   });
@@ -236,7 +195,7 @@ describe('upgradeOffers', () => {
         planCode: 'premium',
         planName: 'Премиум',
         amountMinor: 1000000,
-        currentPeriodEnd: '2027-02-01T00:00:00Z',
+        currentPeriodEnd: '2027-02-01T12:00:00Z',
       },
     ]);
     expect(upgradeOffers(options({ upgrade: upgrade({ available: false }) }))).toEqual([]);

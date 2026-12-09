@@ -496,7 +496,7 @@ const PenaltyActionButtons = ({
   onRestore: () => Promise<void>;
 }) =>
   penalty.is_deleted ? (
-    <FeatureLockButton locked={!hasFines} feature="fines" featureLabel="Штрафы">
+    <FeatureLockButton locked={!hasFines} feature="fines">
       <RestoreButton onRestore={onRestore} />
     </FeatureLockButton>
   ) : (
@@ -506,7 +506,7 @@ const PenaltyActionButtons = ({
           <EditIcon fontSize="small" />
         </IconButton>
       ) : (
-        <LockedIconButton ariaLabel="Исправить" feature="fines" featureLabel="Штрафы" />
+        <LockedIconButton ariaLabel="Исправить" feature="fines" />
       )}
       <IconButton size="small" aria-label="Удалить штраф" onClick={onDelete}>
         <DeleteIcon fontSize="small" />
@@ -577,7 +577,7 @@ export const MemberPenaltiesSection = () => {
             backend.md «Read-only режим»); на fines — замок с диалогом (admin.md, «Гейтинг
             функций тарифа»), а не скрытие: это апсейл, а не запрет. */}
         {canEdit && !isReadOnly && (
-          <FeatureLockButton locked={!hasFines} feature="fines" featureLabel="Штрафы">
+          <FeatureLockButton locked={!hasFines} feature="fines">
             <Button
               size="small"
               startIcon={<AddIcon />}
@@ -722,7 +722,7 @@ export const ShiftPenaltySection = () => {
             Организация в режиме только для чтения — оштрафовать нельзя.
           </Typography>
         ) : (
-          <FeatureLockButton locked={!hasFines} feature="fines" featureLabel="Штрафы">
+          <FeatureLockButton locked={!hasFines} feature="fines">
             <Button
               variant="contained"
               color="error"
@@ -866,7 +866,7 @@ export const PenaltyListActions = () => {
     <TopToolbar>
       <FilterButton />
       {!isReadOnly && (
-        <FeatureLockButton locked={!hasFines} feature="fines" featureLabel="Штрафы">
+        <FeatureLockButton locked={!hasFines} feature="fines">
           <Button startIcon={<AddIcon />} onClick={() => setOpen(true)}>
             Назначить штраф
           </Button>

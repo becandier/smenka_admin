@@ -22,7 +22,9 @@ import { SUPPORT_CONTACT } from '../../config';
 import { useCurrentOrg } from '../../orgContext';
 import { useOrgAccess } from '../../utils/useOrgAccess';
 import { NoAccess } from '../../components/NoAccess';
-import type { OrgSubscription, PlanRow } from '../../subscription/SubscriptionContext';
+import type { OrgSubscription, PlanLimits, PlanRow } from '../../subscription/SubscriptionContext';
+import { usePlans } from '../../subscription/usePlans';
+import { tableScrollSx } from '../../theme';
 import type {
   BillingCheckoutRequest,
   BillingConfig,
@@ -48,16 +50,23 @@ import { usePaymentReturn } from './usePaymentReturn';
 // Прогресс использования лимита (сотрудники/точки, admin.md «Использование»): линейный
 // прогресс, при null-лимите — «без ограничений» без полосы; при usage>=limit — полоса
 // красная и текст-подсказка про апгрейд (мягкий энфорсмент — «нет запрета», только апсейл).
+// Подсказка называет тариф из витрины (limitReachedHint); пока витрина грузится — не показываем.
 const UsageRow = ({
   label,
   usage,
   limit,
-  limitReachedHint,
+  plans,
+  plansLoading,
+  limitKey,
+  action,
 }: {
   label: string;
   usage: number;
   limit: number | null;
-  limitReachedHint: string;
+  plans: PlanRow[];
+  plansLoading: boolean;
+  limitKey: keyof PlanLimits;
+  action: string;
 }) => {
   const unlimited = limit === null;
   const reached = !unlimited && usage >= limit;
@@ -79,9 +88,9 @@ const UsageRow = ({
           sx={{ height: 8, borderRadius: 1 }}
         />
       )}
-      {reached && (
+      {reached && !plansLoading && (
         <Typography variant="caption" color="error.main" sx={{ display: 'block', mt: 0.5 }}>
-          {limitReachedHint}
+          {limitReachedHint(plans, limitKey, usage, action)}
         </Typography>
       )}
     </Box>
@@ -90,16 +99,13 @@ const UsageRow = ({
 
 // Сравнение тарифов (admin.md «Что входит в тариф»): цены, лимиты и фичи — только из GET /plans,
 // в компоненте не хардкодятся ни разу (backend.md, «Приёмка»). Колонки — в порядке sort_order
-// (tariff_start/admin.md п.2: Старт, Стандарт, Премиум), а не в порядке ответа.
-const PlanComparisonTable = ({ plans: rawPlans }: { plans: PlanRow[] }) => {
-  if (rawPlans.length === 0) return null;
-  const plans = [...rawPlans].sort((a, b) => a.sort_order - b.sort_order);
+// (tariff_start/admin.md п.2: Старт, Стандарт, Премиум): так их уже сортирует usePlans.
+// tableScrollSx — на телефоне прокручивается таблица, а не вся страница.
+const PlanComparisonTable = ({ plans }: { plans: PlanRow[] }) => {
+  if (plans.length === 0) return null;
   const limitCell = (n: number | null): string => (n === null ? 'Без ограничений' : String(n));
-  // contain: inline-size — ширина таблицы не всплывает в min-content страницы: без него на
-  // телефоне (390px) таблица из трёх тарифов растягивала всю раскладку react-admin вширь
-  // (горизонтальный скролл страницы), а не прокручивалась внутри своего блока.
   return (
-    <Box sx={{ overflowX: 'auto', contain: 'inline-size' }}>
+    <Box sx={tableScrollSx}>
       {/* На телефоне — поуже поля ячеек, чтобы три тарифа почти помещались без прокрутки. */}
       <Table size="small" sx={{ '& .MuiTableCell-root': { px: { xs: 1, sm: 2 } } }}>
         <TableHead>
@@ -209,7 +215,10 @@ export const TariffPage = () => {
   const canView = isFull;
 
   const [subscription, setSubscription] = useState<OrgSubscription | null>(null);
-  const [plans, setPlans] = useState<PlanRow[]>([]);
+  // Витрина — через общий кэш react-query (usePlans): её уже прогревают тарифные замки, с
+  // которых сюда ведёт «Открыть «Тариф»», и она не зависит от организации. Сбой витрины не
+  // ломает экран — без неё просто нет таблицы сравнения и подсказок лимитов.
+  const { plans, loading: plansLoading } = usePlans();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -240,11 +249,10 @@ export const TariffPage = () => {
     setSubscription(null);
     setLoading(true);
     setError(null);
-    Promise.all([dataProvider.getOrgSubscription(orgId), dataProvider.getPlans()])
-      .then(([sub, planList]: [OrgSubscription, PlanRow[]]) => {
-        if (!active) return;
-        setSubscription(sub);
-        setPlans(planList);
+    dataProvider
+      .getOrgSubscription(orgId)
+      .then((sub: OrgSubscription) => {
+        if (active) setSubscription(sub);
       })
       .catch((e: unknown) => {
         if (!active) return;
@@ -504,23 +512,19 @@ export const TariffPage = () => {
                 label="Сотрудники"
                 usage={subscription.usage.employees ?? 0}
                 limit={subscription.limits.max_employees}
-                limitReachedHint={limitReachedHint(
-                  plans,
-                  'max_employees',
-                  subscription.usage.employees ?? 0,
-                  'Добавить нового сотрудника',
-                )}
+                plans={plans}
+                plansLoading={plansLoading}
+                limitKey="max_employees"
+                action="Добавить нового сотрудника"
               />
               <UsageRow
                 label="Рабочие точки"
                 usage={subscription.usage.locations ?? 0}
                 limit={subscription.limits.max_locations}
-                limitReachedHint={limitReachedHint(
-                  plans,
-                  'max_locations',
-                  subscription.usage.locations ?? 0,
-                  'Добавить новую точку',
-                )}
+                plans={plans}
+                plansLoading={plansLoading}
+                limitKey="max_locations"
+                action="Добавить новую точку"
               />
             </CardContent>
           </Card>

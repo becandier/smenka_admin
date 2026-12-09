@@ -25,6 +25,7 @@ import {
   paymentStatusLabel,
 } from '../../utils/format';
 import type { PaymentRow } from '../../subscription/billingTypes';
+import { tableScrollSx } from '../../theme';
 
 const PAGE_SIZE = 20;
 
@@ -86,7 +87,7 @@ export const PaymentHistoryTable = ({
         )}
         {items && items.length > 0 && (
           <>
-            <Box sx={{ overflowX: 'auto' }}>
+            <Box sx={tableScrollSx}>
               <Table size="small">
                 <TableHead>
                   <TableRow>

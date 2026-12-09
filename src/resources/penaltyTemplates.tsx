@@ -87,7 +87,7 @@ const PenaltyTemplateRowActions = ({ record }: { record: RaRecord }) => {
 
   if (record.is_deleted) {
     return (
-      <FeatureLockButton locked={!hasFines} feature="fines" featureLabel="Штрафы">
+      <FeatureLockButton locked={!hasFines} feature="fines">
         <RestoreButton onRestore={handleRestore} />
       </FeatureLockButton>
     );
@@ -109,7 +109,7 @@ const PenaltyTemplateListActions = () => {
   return (
     <TopToolbar>
       {!isReadOnly && (
-        <FeatureLockButton locked={!hasFines} feature="fines" featureLabel="Штрафы" raIcon>
+        <FeatureLockButton locked={!hasFines} feature="fines" raIcon>
           <CreateButton label="Добавить шаблон" />
         </FeatureLockButton>
       )}
@@ -176,7 +176,7 @@ export const PenaltyTemplateCreate = () => {
   if (isReadOnly) {
     return <NoAccess text="Организация в режиме только для чтения — создание недоступно." />;
   }
-  if (!hasFines) return <PlanRequiredScreen feature="fines" featureLabel="Штрафы" />;
+  if (!hasFines) return <PlanRequiredScreen feature="fines" />;
   return (
     <Create redirect="list">
       <TemplateForm />
@@ -189,8 +189,6 @@ export const PenaltyTemplateCreate = () => {
 export const PenaltyTemplateEdit = () => (
   <Edit mutationMode="pessimistic" redirect="list">
     <ViewModeAlert section="penalties" />
-    <TemplateForm
-      toolbar={<TariffAwareToolbar feature="fines" featureLabel="Штрафы" section="penalties" />}
-    />
+    <TemplateForm toolbar={<TariffAwareToolbar feature="fines" section="penalties" />} />
   </Edit>
 );

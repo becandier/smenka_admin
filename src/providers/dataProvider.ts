@@ -17,7 +17,6 @@ import type { AccessState, FileUploadResult, ReorderInput } from '../resources/k
 import type {
   AdminSubscriptionRow,
   OrgSubscription,
-  PlanRow,
   SubscriptionEvent,
   SubscriptionsSummary,
 } from '../subscription/SubscriptionContext';
@@ -1633,11 +1632,6 @@ export const dataProvider: DataProvider = {
     request(`/users/me/preferences/${encodeURIComponent(key)}`, { method: 'DELETE' }),
 
   // --- Тарифы и подписки (tariffs) ---
-  // Витрина тарифов (GET /plans, backend.md п.1) — доступно любому авторизованному.
-  getPlans: async (): Promise<PlanRow[]> => {
-    const data = await request('/plans');
-    return data?.items ?? [];
-  },
   // Состояние подписки текущей организации (экран «Тариф», backend.md п.2):
   // owner/admin/super_admin, не employee.
   getOrgSubscription: (orgId: string): Promise<OrgSubscription> =>

@@ -13,37 +13,39 @@ import {
 } from '@mui/material';
 import LockIcon from '@mui/icons-material/Lock';
 import type { PlanFeatures } from './SubscriptionContext';
-import { featureAvailabilityTitle } from './planOffers';
+import { FEATURE_LABELS, featureAvailabilityTitle } from './planOffers';
 import { usePlans } from './usePlans';
 
 // Заголовок замка из витрины GET /plans (tariff_start/admin.md п.3): «Доступно на тарифах
 // Стандарт и Премиум» — какие тарифы открывают фичу, решают данные, а не код. Хук вызывается
 // только у запертых кнопок (см. LockedFeatureButton), у открытых витрина не запрашивается.
+// Пока витрина грузится — пустой заголовок, а не фолбэк «Недоступно на вашем тарифе», который
+// через мгновение сменился бы названиями тарифов.
 const useLockTitle = (feature: keyof PlanFeatures): string => {
-  const { plans } = usePlans();
-  return featureAvailabilityTitle(plans, feature);
+  const { plans, loading } = usePlans();
+  return loading ? '' : featureAvailabilityTitle(plans, feature);
 };
 
 // Диалог замка (admin.md, «Гейтинг функций тарифа»): апсейл, а не сухая ошибка — со ссылкой
-// на экран «Тариф». title — на каких тарифах фича есть (useLockTitle), featureLabel — что
-// именно недоступно («Штрафы», «Импорт теста из JSON»).
+// на экран «Тариф». title — на каких тарифах фича есть (useLockTitle), подпись фичи — из
+// FEATURE_LABELS («Штрафы», «Импорт теста из JSON»).
 export const FeatureLockDialog = ({
   open,
   title,
-  featureLabel,
+  feature,
   onClose,
 }: {
   open: boolean;
   title: string;
-  featureLabel: string;
+  feature: keyof PlanFeatures;
   onClose: () => void;
 }) => (
   <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
     <DialogTitle>{title}</DialogTitle>
     <DialogContent>
       <Typography>
-        Функция «{featureLabel}» недоступна на вашем текущем тарифе — перейдите на «Тариф», чтобы
-        сравнить тарифы и узнать, как оплатить.
+        Функция «{FEATURE_LABELS[feature]}» недоступна на вашем текущем тарифе — перейдите на
+        «Тариф», чтобы сравнить тарифы и узнать, как оплатить.
       </Typography>
     </DialogContent>
     <DialogActions>
@@ -77,22 +79,21 @@ export const FeatureLockDialog = ({
 // (через нетронутый `icon`) и нашу (через `startIcon`, спредящийся в `...rest`). Для обычных
 // MUI-кнопок и своих компонентов (RestoreButton) — по умолчанию startIcon, как раньше.
 //
-// feature — ключ фичи тарифа: по нему из витрины строится текст «Доступно на тарифах …».
+// feature — ключ фичи тарифа: по нему из витрины строится текст «Доступно на тарифах …», а из
+// FEATURE_LABELS — подпись фичи в диалоге.
 export const FeatureLockButton = ({
   locked,
   feature,
-  featureLabel,
   raIcon = false,
   children,
 }: {
   locked: boolean;
   feature: keyof PlanFeatures;
-  featureLabel: string;
   raIcon?: boolean;
   children: ReactElement;
 }) =>
   locked ? (
-    <LockedFeatureButton feature={feature} featureLabel={featureLabel} raIcon={raIcon}>
+    <LockedFeatureButton feature={feature} raIcon={raIcon}>
       {children}
     </LockedFeatureButton>
   ) : (
@@ -101,12 +102,10 @@ export const FeatureLockButton = ({
 
 const LockedFeatureButton = ({
   feature,
-  featureLabel,
   raIcon,
   children,
 }: {
   feature: keyof PlanFeatures;
-  featureLabel: string;
   raIcon: boolean;
   children: ReactElement;
 }) => {
@@ -131,7 +130,7 @@ const LockedFeatureButton = ({
       <FeatureLockDialog
         open={dialogOpen}
         title={title}
-        featureLabel={featureLabel}
+        feature={feature}
         onClose={() => setDialogOpen(false)}
       />
     </>
@@ -145,11 +144,9 @@ const LockedFeatureButton = ({
 export const LockedIconButton = ({
   ariaLabel,
   feature,
-  featureLabel,
 }: {
   ariaLabel: string;
   feature: keyof PlanFeatures;
-  featureLabel: string;
 }) => {
   const [open, setOpen] = useState(false);
   const title = useLockTitle(feature);
@@ -165,7 +162,7 @@ export const LockedIconButton = ({
       <FeatureLockDialog
         open={open}
         title={title}
-        featureLabel={featureLabel}
+        feature={feature}
         onClose={() => setOpen(false)}
       />
     </>
@@ -177,13 +174,7 @@ export const LockedIconButton = ({
 // /penalty-templates/create без фичи fines. Со ссылкой на «Тариф», без «заглушек вида
 // «скоро»» — текст сразу объясняет, чего не хватает и что делать. Какие тарифы открывают
 // фичу — из витрины (useLockTitle), а не «Премиум» в коде.
-export const PlanRequiredScreen = ({
-  feature,
-  featureLabel,
-}: {
-  feature: keyof PlanFeatures;
-  featureLabel: string;
-}) => {
+export const PlanRequiredScreen = ({ feature }: { feature: keyof PlanFeatures }) => {
   const title = useLockTitle(feature);
   return (
     <Box sx={{ p: 3, textAlign: 'center' }}>
@@ -192,7 +183,7 @@ export const PlanRequiredScreen = ({
         {title}
       </Typography>
       <Typography color="text.secondary" sx={{ mb: 2 }}>
-        Функция «{featureLabel}» недоступна на вашем текущем тарифе.
+        Функция «{FEATURE_LABELS[feature]}» недоступна на вашем текущем тарифе.
       </Typography>
       <Button component={RouterLink} to="/tariff" variant="contained">
         Открыть «Тариф»

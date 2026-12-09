@@ -153,7 +153,7 @@ export const BillingUpgradeCards = ({
   disabled: boolean;
   onSelect: (planCode: string) => void;
 }) => {
-  const offers = useMemo(() => upgradeOffers(options), [options]);
+  const offers = upgradeOffers(options);
   if (offers.length === 0) return null;
 
   return (

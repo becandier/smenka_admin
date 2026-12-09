@@ -13,12 +13,10 @@ import { useSectionReadOnly } from '../utils/useOrgAccess';
 // тулбар скрывается и без права «управление» на раздел (форма открыта на просмотр).
 export const TariffAwareToolbar = ({
   feature,
-  featureLabel,
   section,
   children,
 }: {
   feature?: keyof PlanFeatures;
-  featureLabel?: string;
   section?: string;
   children?: ReactNode;
 }) => {
@@ -36,12 +34,7 @@ export const TariffAwareToolbar = ({
   if (feature && !hasFeature) {
     return (
       <Toolbar>
-        <FeatureLockButton
-          locked
-          feature={feature}
-          featureLabel={featureLabel ?? 'Сохранение'}
-          raIcon
-        >
+        <FeatureLockButton locked feature={feature} raIcon>
           <SaveButton />
         </FeatureLockButton>
       </Toolbar>
