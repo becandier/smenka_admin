@@ -35,12 +35,12 @@ import {
   formatDate,
   formatMoneyMinor,
   paymentPurposeLabel,
-  planCodeLabel,
   subscriptionStatusLabel,
   tariffErrorMessage,
   SUBSCRIPTION_STATUS_COLOR,
 } from '../../utils/format';
-import { BillingExtendCards, BillingUpgradeCard } from './BillingSection';
+import { limitReachedHint } from '../../subscription/planOffers';
+import { BillingExtendCards, BillingUpgradeCards } from './BillingSection';
 import { PaymentHistoryTable } from './PaymentHistoryTable';
 import { PaymentReturnBanner } from './PaymentReturnBanner';
 import { usePaymentReturn } from './usePaymentReturn';
@@ -88,10 +88,12 @@ const UsageRow = ({
   );
 };
 
-// Сравнение тарифов (admin.md «Что входит в тариф»): цены и лимиты — только из GET /plans,
-// в компоненте не хардкодятся ни разу (backend.md, «Приёмка»).
-const PlanComparisonTable = ({ plans }: { plans: PlanRow[] }) => {
-  if (plans.length === 0) return null;
+// Сравнение тарифов (admin.md «Что входит в тариф»): цены, лимиты и фичи — только из GET /plans,
+// в компоненте не хардкодятся ни разу (backend.md, «Приёмка»). Колонки — в порядке sort_order
+// (tariff_start/admin.md п.2: Старт, Стандарт, Премиум), а не в порядке ответа.
+const PlanComparisonTable = ({ plans: rawPlans }: { plans: PlanRow[] }) => {
+  if (rawPlans.length === 0) return null;
+  const plans = [...rawPlans].sort((a, b) => a.sort_order - b.sort_order);
   const limitCell = (n: number | null): string => (n === null ? 'Без ограничений' : String(n));
   return (
     <Box sx={{ overflowX: 'auto' }}>
@@ -473,7 +475,7 @@ export const TariffPage = () => {
                       handleCheckout({ kind: 'extend', plan_code: planCode, months })
                     }
                   />
-                  <BillingUpgradeCard
+                  <BillingUpgradeCards
                     options={billingOptions}
                     disabled={checkoutBusy || paymentReturn.blocksNewCheckout}
                     onSelect={(planCode) =>
@@ -498,13 +500,23 @@ export const TariffPage = () => {
                 label="Сотрудники"
                 usage={subscription.usage.employees ?? 0}
                 limit={subscription.limits.max_employees}
-                limitReachedHint={`Добавить нового сотрудника можно на тарифе ${planCodeLabel('premium')}`}
+                limitReachedHint={limitReachedHint(
+                  plans,
+                  'max_employees',
+                  subscription.usage.employees ?? 0,
+                  'Добавить нового сотрудника',
+                )}
               />
               <UsageRow
                 label="Рабочие точки"
                 usage={subscription.usage.locations ?? 0}
                 limit={subscription.limits.max_locations}
-                limitReachedHint={`Добавить новую точку можно на тарифе ${planCodeLabel('premium')}`}
+                limitReachedHint={limitReachedHint(
+                  plans,
+                  'max_locations',
+                  subscription.usage.locations ?? 0,
+                  'Добавить новую точку',
+                )}
               />
             </CardContent>
           </Card>

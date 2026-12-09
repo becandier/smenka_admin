@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Button, Card, CardContent, Chip, Grid, Paper, Stack, Typography } from '@mui/material';
 import { formatDate, formatMoneyMinor, monthsLabel } from '../../utils/format';
 import type { BillingExtendOption, BillingOptions } from '../../subscription/billingTypes';
+import { upgradeOffers } from '../../subscription/planOffers';
 
 interface PlanGroup {
   planCode: string;
@@ -138,12 +139,12 @@ export const BillingExtendCards = ({
   );
 };
 
-// Блок «Перейти на Премиум» (admin.md): показывается только при upgrade.available=true —
-// already_premium/trialing/no_paid_period сервер отдаёт available=false, объяснять пользователю
-// нечего (ТЗ, «Блок «Перейти на Премиум»»). Поля-опции контракта (backend.md п.2) не приходят
-// пустыми, когда available=true, но типы допускают null/undefined — рендерим с фолбэками, без
-// non-null assertion (global rule), а не падаем при их отсутствии.
-export const BillingUpgradeCard = ({
+// Карточки «Перейти на …» (admin.md, «Блок «Перейти на Премиум»»; tariff_start/admin.md п.4):
+// по карточке на каждый доступный более дорогой тариф — на Старте две (Стандарт и Премиум), на
+// Стандарте одна, на Премиуме ни одной. Недоступные варианты (trialing/no_paid_period/
+// already_premium) сервер отдаёт с available=false — объяснять пользователю нечего, карточки
+// просто нет. Checkout уходит с plan_code выбранного целевого тарифа.
+export const BillingUpgradeCards = ({
   options,
   disabled,
   onSelect,
@@ -152,30 +153,32 @@ export const BillingUpgradeCard = ({
   disabled: boolean;
   onSelect: (planCode: string) => void;
 }) => {
-  const { upgrade } = options;
-  if (!upgrade.available) return null;
-  const planName = upgrade.to_plan_name ?? 'Премиум';
-  const planCode = upgrade.to_plan_code;
+  const offers = useMemo(() => upgradeOffers(options), [options]);
+  if (offers.length === 0) return null;
 
   return (
-    <Card>
-      <CardContent>
-        <Typography variant="h6" gutterBottom>
-          Перейти на {planName}
-        </Typography>
-        <Typography>
-          Доплатите {formatMoneyMinor(upgrade.amount_minor)} — {planName} включится сразу, срок
-          оплаченного периода не изменится (до {formatDate(upgrade.current_period_end)}).
-        </Typography>
-        <Button
-          variant="contained"
-          sx={{ mt: 2 }}
-          disabled={disabled || !planCode}
-          onClick={() => planCode && onSelect(planCode)}
-        >
-          Доплатить и перейти на {planName}
-        </Button>
-      </CardContent>
-    </Card>
+    <>
+      {offers.map((offer) => (
+        <Card key={offer.planCode}>
+          <CardContent>
+            <Typography variant="h6" gutterBottom>
+              Перейти на {offer.planName}
+            </Typography>
+            <Typography>
+              Доплатите {formatMoneyMinor(offer.amountMinor)} — {offer.planName} включится сразу,
+              срок оплаченного периода не изменится (до {formatDate(offer.currentPeriodEnd)}).
+            </Typography>
+            <Button
+              variant="contained"
+              sx={{ mt: 2 }}
+              disabled={disabled}
+              onClick={() => onSelect(offer.planCode)}
+            >
+              Доплатить и перейти на {offer.planName}
+            </Button>
+          </CardContent>
+        </Card>
+      ))}
+    </>
   );
 };

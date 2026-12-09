@@ -528,12 +528,20 @@ export const SUBSCRIPTION_MANUAL_STATUS_CHOICES = ['trialing', 'active', 'cancel
 // недоступен в конкретном месте экрана; там, где план приходит с бэка целиком — используем
 // его собственное поле name, а не эту карту.
 export const PLAN_CODE_LABELS: Record<string, string> = {
+  start: 'Старт',
   standard: 'Стандарт',
   premium: 'Премиум',
 };
 
 export const planCodeLabel = (code: string | null | undefined): string =>
   (code && PLAN_CODE_LABELS[code]) || code || '—';
+
+// Название тарифа по коду: сначала из витрины GET /plans (usePlans), карта выше — только
+// фолбэк, пока витрина не загрузилась или тариф уже неактивен (tariff_start/admin.md п.1).
+export const planNameOf = (
+  code: string | null | undefined,
+  plans: readonly { code: string; name: string }[],
+): string => (code && plans.find((p) => p.code === code)?.name) || planCodeLabel(code);
 
 // Русское склонение «N день/дня/дней» — «осталось N дней» (admin.md, экран «Тариф» и реестр).
 export const pluralizeDays = (n: number): string => {
