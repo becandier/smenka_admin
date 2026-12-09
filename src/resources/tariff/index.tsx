@@ -24,6 +24,7 @@ import { useOrgAccess } from '../../utils/useOrgAccess';
 import { NoAccess } from '../../components/NoAccess';
 import type { OrgSubscription, PlanLimits, PlanRow } from '../../subscription/SubscriptionContext';
 import { usePlans } from '../../subscription/usePlans';
+import { useInvalidateOrgSubscription } from '../../subscription/subscriptionCache';
 import { tableScrollSx } from '../../theme';
 import type {
   BillingCheckoutRequest,
@@ -100,9 +101,14 @@ const UsageRow = ({
 // Сравнение тарифов (admin.md «Что входит в тариф»): цены, лимиты и фичи — только из GET /plans,
 // в компоненте не хардкодятся ни разу (backend.md, «Приёмка»). Колонки — в порядке sort_order
 // (tariff_start/admin.md п.2: Старт, Стандарт, Премиум): так их уже сортирует usePlans.
-// tableScrollSx — на телефоне прокручивается таблица, а не вся страница.
-const PlanComparisonTable = ({ plans }: { plans: PlanRow[] }) => {
-  if (plans.length === 0) return null;
+// tableScrollSx — на телефоне прокручивается таблица, а не вся страница. Пока витрина
+// грузится — спиннер; пустая или не загрузилась (usePlans: retry 1) — строка об ошибке, а не
+// пустая карточка «Что входит в тариф».
+export const PlanComparisonTable = ({ plans, loading }: { plans: PlanRow[]; loading: boolean }) => {
+  if (loading) return <CircularProgress size={24} />;
+  if (plans.length === 0) {
+    return <Typography color="text.secondary">Не удалось загрузить тарифы.</Typography>;
+  }
   const limitCell = (n: number | null): string => (n === null ? 'Без ограничений' : String(n));
   return (
     <Box sx={tableScrollSx}>
@@ -219,6 +225,7 @@ export const TariffPage = () => {
   // которых сюда ведёт «Открыть «Тариф»», и она не зависит от организации. Сбой витрины не
   // ломает экран — без неё просто нет таблицы сравнения и подсказок лимитов.
   const { plans, loading: plansLoading } = usePlans();
+  const invalidateOrgSubscription = useInvalidateOrgSubscription();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -319,6 +326,9 @@ export const TariffPage = () => {
   const handlePaymentSucceeded = useCallback(
     (payment: PaymentRow) => {
       if (!orgId) return;
+      // Платёж применён — сбрасываем подписку и в общем контексте (баннер, замки фич): после
+      // апгрейда Старт → Стандарт замки штрафов снимаются сразу, без перезагрузки страницы.
+      void invalidateOrgSubscription(orgId);
       void (async () => {
         try {
           const sub = await dataProvider.getOrgSubscription(orgId);
@@ -342,7 +352,7 @@ export const TariffPage = () => {
         setHistoryRefreshToken((t) => t + 1);
       })();
     },
-    [orgId, dataProvider, notify, loadBillingOptions],
+    [orgId, dataProvider, notify, loadBillingOptions, invalidateOrgSubscription],
   );
 
   const paymentReturn = usePaymentReturn(canPay ? orgId : null, handlePaymentSucceeded);
@@ -535,7 +545,7 @@ export const TariffPage = () => {
                 Что входит в тариф
               </Typography>
               <Divider sx={{ mb: 1.5 }} />
-              <PlanComparisonTable plans={plans} />
+              <PlanComparisonTable plans={plans} loading={plansLoading} />
             </CardContent>
           </Card>
 
