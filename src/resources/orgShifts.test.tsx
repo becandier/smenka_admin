@@ -116,16 +116,9 @@ describe('Журнал смен: столбец «Штрафы»', () => {
     expect(headers(html)).toEqual(STANDARD_HEADERS);
   });
 
-  it('без опции «Штрафы» и без штрафов на странице — столбца нет', () => {
+  it('без опции «Штрафы» — столбца нет, даже со штрафами до даунгрейда', () => {
     access.hasFines = false;
-    expect(headers(render([shift({ id: 's1' }), shift({ id: 's2' })]))).toEqual(STANDARD_HEADERS);
-  });
-
-  it('без опции «Штрафы», но со штрафами до даунгрейда — столбец есть', () => {
-    access.hasFines = false;
-    const html = render();
-    expect(headers(html)).toContain('Штрафы');
-    expect(penaltiesCells(html)).toEqual(['—', '500 ₽', '2 · 1 500 ₽']);
+    expect(headers(render())).toEqual(STANDARD_HEADERS);
   });
 
   it('набор столбцов, сохранённый до появления «Штрафов», не ломается', () => {
@@ -223,11 +216,9 @@ describe('Деталь смены: строка «Штрафы»', () => {
     expect(renderRow(shift({ penalties_summary: null }))).toBe('');
   });
 
-  it('без опции «Штрафы»: строка только при штрафах', () => {
+  it('без опции «Штрафы» — строки нет, даже со штрафами', () => {
     access.hasFines = false;
     expect(renderRow(shift({ id: 's1' }))).toBe('');
-    expect(renderRow(shift({ id: 's2', penalties_summary: summary(1, 50000) }))).toBe(
-      'Штрафы 500 ₽',
-    );
+    expect(renderRow(shift({ id: 's2', penalties_summary: summary(1, 50000) }))).toBe('');
   });
 });

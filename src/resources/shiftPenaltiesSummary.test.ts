@@ -59,9 +59,9 @@ describe('showShiftPenalties', () => {
     expect(showShiftPenalties([none, none], true)).toBe(true);
   });
 
-  it('без опции — только если на странице есть штрафы (выписаны до даунгрейда)', () => {
+  it('без опции — никогда, даже со штрафами до даунгрейда', () => {
     expect(showShiftPenalties([none, none], false)).toBe(false);
-    expect(showShiftPenalties([none, some], false)).toBe(true);
+    expect(showShiftPenalties([none, some], false)).toBe(false);
   });
 
   it('сводки нет ни у одной смены (нет права или старый бэк) — не показываем', () => {

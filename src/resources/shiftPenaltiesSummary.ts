@@ -30,16 +30,14 @@ export const penaltiesSummaryLabel = (summary: PenaltiesSummary): string => {
 export const shiftPenaltiesPath = (shiftId: string): string =>
   `/penalties?${new URLSearchParams({ filter: JSON.stringify({ shift_id: shiftId }) }).toString()}`;
 
-// Показывать ли штрафы для набора смен (страница журнала или одна смена в детали): поле
-// пришло хотя бы у одной смены, и либо в тарифе есть «Штрафы», либо штрафы реально есть —
-// выписанные до даунгрейда остаются видны (BILLING.md §4), а пустым столбцом «Старт» не засоряем.
+// Показывать ли штрафы для набора смен (страница журнала или одна смена в детали): в тарифе
+// есть «Штрафы» и сводка пришла (есть право penalties:view, новый бэк). Без опции — никогда,
+// даже со штрафами, выписанными до даунгрейда (решение аналитика 2026-12-09: столбец не
+// «прыгает» при листании, старые штрафы видны на странице «Штрафы»).
 export const showShiftPenalties = (
   summaries: readonly (PenaltiesSummary | null)[],
   hasFines: boolean,
-): boolean => {
-  const present = summaries.filter((s): s is PenaltiesSummary => s !== null);
-  return present.length > 0 && (hasFines || present.some((s) => s.count > 0));
-};
+): boolean => hasFines && summaries.some((s) => s !== null);
 
 export const useShowShiftPenalties = (records: readonly RaRecord[]): boolean => {
   const hasFines = useHasFeature('fines');
