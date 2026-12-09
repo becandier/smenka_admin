@@ -853,7 +853,13 @@ const ShiftFilterInput = (props: Omit<TextInputProps, 'format'>) => {
   const organizationTimezone = useOrgTimezone();
   const shiftId = typeof filterValues.shift_id === 'string' ? filterValues.shift_id : '';
   const enabled = shiftId !== '' && can('shifts', 'view');
-  const { data: shift, isPending } = useGetOne('org-shifts', { id: shiftId }, { enabled });
+  // Имя и начало смены не меняются: без staleTime каждый монтаж и фокус вкладки перезапрашивал
+  // бы смену, хотя после журнала она уже в кэше getOne (useGetList его заполняет).
+  const { data: shift, isPending } = useGetOne(
+    'org-shifts',
+    { id: shiftId },
+    { enabled, staleTime: 5 * 60 * 1000 },
+  );
   const shiftText = shift
     ? `${formatMemberNameFlat(shift)} · ${formatDateTime(
         shift.started_at,

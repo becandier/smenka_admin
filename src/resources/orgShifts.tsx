@@ -389,11 +389,17 @@ const OrgShiftListActions = () => {
 
 // Набор столбцов зависит от смен на странице (столбец «Штрафы»), поэтому TableColumns —
 // внутри ListContext, но выше ListView: «Столбцы» в тулбаре работают и при пустом списке.
+// Два готовых набора, а не shiftFields() в рендере: OrgShiftColumns перерисовывается с каждым
+// изменением ListContext, и новые элементы полей заставили бы перерисоваться все ячейки.
+const SHIFT_FIELDS_WITH_PENALTIES = shiftFields(true);
+const SHIFT_FIELDS_WITHOUT_PENALTIES = shiftFields(false);
+
 const OrgShiftColumns = ({ children }: { children: ReactNode }) => {
   const { data } = useListContext();
   const showPenalties = useShowShiftPenalties(data ?? []);
+  const fields = showPenalties ? SHIFT_FIELDS_WITH_PENALTIES : SHIFT_FIELDS_WITHOUT_PENALTIES;
   return (
-    <TableColumns tableId="org-shifts" fields={shiftFields(showPenalties)}>
+    <TableColumns tableId="org-shifts" fields={fields}>
       {children}
     </TableColumns>
   );

@@ -8,21 +8,18 @@ import {
   showShiftPenalties,
 } from './shiftPenaltiesSummary';
 
+const rub = (count: number, total_minor: number) => ({ count, total_minor, currency: 'RUB' });
 // toLocaleString('ru-RU') разделяет разряды неразрывным пробелом.
 const plain = (text: string): string => text.replace(/\u00a0/g, ' ');
 
 describe('penaltiesSummaryLabel', () => {
-  it('нет штрафов — «—»', () => {
-    expect(penaltiesSummaryLabel({ count: 0, total_minor: 0 })).toBe('—');
-  });
-
   it('один штраф — только сумма', () => {
-    expect(plain(penaltiesSummaryLabel({ count: 1, total_minor: 50000 }))).toBe('500 ₽');
+    expect(plain(penaltiesSummaryLabel(rub(1, 50000)))).toBe('500 ₽');
   });
 
   it('несколько — количество и сумма', () => {
-    expect(plain(penaltiesSummaryLabel({ count: 2, total_minor: 150000 }))).toBe('2 · 1 500 ₽');
-    expect(plain(penaltiesSummaryLabel({ count: 3, total_minor: 100050 }))).toBe('3 · 1 000,50 ₽');
+    expect(plain(penaltiesSummaryLabel(rub(2, 150000)))).toBe('2 · 1 500 ₽');
+    expect(plain(penaltiesSummaryLabel(rub(3, 100050)))).toBe('3 · 1 000,50 ₽');
   });
 });
 
@@ -33,13 +30,12 @@ describe('penaltiesSummaryOf', () => {
         id: 's1',
         penalties_summary: { count: 2, total_minor: 150000, currency: 'RUB' },
       }),
-    ).toEqual({ count: 2, total_minor: 150000 });
+    ).toEqual({ count: 2, total_minor: 150000, currency: 'RUB' });
   });
 
-  it('null (нет права), нет поля (старый бэк), битое значение — null', () => {
+  it('null (нет права) и нет поля (старый бэк) — null', () => {
     expect(penaltiesSummaryOf({ id: 's1', penalties_summary: null })).toBeNull();
     expect(penaltiesSummaryOf({ id: 's1' })).toBeNull();
-    expect(penaltiesSummaryOf({ id: 's1', penalties_summary: { count: '2' } })).toBeNull();
     expect(penaltiesSummaryOf(undefined)).toBeNull();
   });
 });
@@ -56,8 +52,8 @@ describe('shiftPenaltiesPath', () => {
 });
 
 describe('showShiftPenalties', () => {
-  const none = { count: 0, total_minor: 0 };
-  const some = { count: 1, total_minor: 50000 };
+  const none = rub(0, 0);
+  const some = rub(1, 50000);
 
   it('с опцией «Штрафы» — показываем, даже если штрафов на странице нет', () => {
     expect(showShiftPenalties([none, none], true)).toBe(true);

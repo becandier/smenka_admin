@@ -26,6 +26,7 @@ vi.mock('../config', async (importOriginal) => ({
 
 import { PenaltyList } from './penalties';
 import { penaltySubmitData } from './penaltyForm';
+import { shiftPenaltiesPath } from './shiftPenaltiesSummary';
 import { dataProvider } from '../providers/dataProvider';
 import {
   buttonLabels,
@@ -168,6 +169,7 @@ describe('PenaltyList: фильтры', () => {
   it('фильтры страницы уходят в GET .../penalties', async () => {
     const filter = {
       member_id: 'm1',
+      shift_id: 's1',
       date_from: '2026-12-01',
       date_to: '2026-12-09',
       include_deleted: true,
@@ -177,7 +179,7 @@ describe('PenaltyList: фильтры', () => {
       displayedFilters: JSON.stringify({ date_from: true, date_to: true }),
     }).toString()}`;
     const { html, queryClient } = render(url);
-    for (const name of ['member_id', 'date_from', 'date_to', 'include_deleted']) {
+    for (const name of ['member_id', 'shift_id', 'date_from', 'date_to', 'include_deleted']) {
       expect(html).toContain(`name="${name}"`);
     }
 
@@ -197,6 +199,7 @@ describe('PenaltyList: фильтры', () => {
       limit: '10',
       offset: '0',
       member_id: 'm1',
+      shift_id: 's1',
       date_from: '2026-11-30T21:00:00.000Z',
       date_to: '2026-12-09T20:59:59.999Z',
       include_deleted: 'true',
@@ -205,9 +208,8 @@ describe('PenaltyList: фильтры', () => {
 });
 
 describe('PenaltyList: фильтр по смене (ссылка из журнала смен)', () => {
-  const shiftUrl = `/penalties?${new URLSearchParams({
-    filter: JSON.stringify({ shift_id: 's1' }),
-  }).toString()}`;
+  // Ровно та ссылка, которую строят столбец и деталь «Штрафы» журнала смен.
+  const shiftUrl = shiftPenaltiesPath('s1');
   const shiftRecord = {
     id: 's1',
     user_name: 'Иван Петров',
@@ -216,22 +218,12 @@ describe('PenaltyList: фильтр по смене (ссылка из журн�
     organization_timezone: 'Europe/Moscow',
   };
 
-  it('shift_id из URL применяется и уходит в GET .../penalties', async () => {
+  // Передачу shift_id в GET .../penalties проверяет «фильтры страницы уходят в GET».
+  it('ссылка из журнала применяет фильтр по смене', () => {
     const { queryClient } = render(shiftUrl);
     const [query] = queryClient.getQueryCache().findAll({ queryKey: ['penalties', 'getList'] });
     const params = query.queryKey[2] as Parameters<DataProvider['getList']>[1];
     expect(params.filter).toEqual({ shift_id: 's1', __organization_timezone: 'Europe/Moscow' });
-
-    fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ data: { items: [], total: 0 }, error: null })),
-    );
-    await dataProvider.getList('penalties', params);
-    const [path] = fetchMock.mock.calls[0] as [string];
-    expect(Object.fromEntries(new URLSearchParams(path.split('?')[1]))).toEqual({
-      limit: '10',
-      offset: '0',
-      shift_id: 's1',
-    });
   });
 
   // Обёртка фильтра в FilterForm: от data-source="shift_id" до следующего фильтра.

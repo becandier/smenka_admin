@@ -11,20 +11,17 @@ import { formatMoneyMinor } from '../utils/format';
 export interface PenaltiesSummary {
   count: number;
   total_minor: number;
+  currency: string;
 }
 
-export const penaltiesSummaryOf = (record: RaRecord | undefined): PenaltiesSummary | null => {
-  const value: unknown = record?.penalties_summary;
-  if (typeof value !== 'object' || value === null) return null;
-  const { count, total_minor } = value as Record<string, unknown>;
-  if (typeof count !== 'number' || typeof total_minor !== 'number') return null;
-  return { count, total_minor };
-};
+// Как соседние сводки журнала (checklists_summary, overtime): форму поля задаёт контракт.
+export const penaltiesSummaryOf = (record: RaRecord | undefined): PenaltiesSummary | null =>
+  (record?.penalties_summary ?? null) as PenaltiesSummary | null;
 
-// «—» без штрафов, «500 ₽» за один, «2 · 1 500 ₽» за несколько. Деньги — formatMoneyMinor,
-// как на странице «Штрафы»; валюта на практике всегда RUB (мультивалютность вне scope бэка).
+// Сумма штрафов смены (count ≥ 1): «500 ₽» за один, «2 · 1 500 ₽» за несколько. Деньги —
+// formatMoneyMinor, как на странице «Штрафы»; валюта на практике всегда RUB (мультивалютность
+// вне scope бэка).
 export const penaltiesSummaryLabel = (summary: PenaltiesSummary): string => {
-  if (summary.count <= 0) return '—';
   const amount = formatMoneyMinor(summary.total_minor);
   return summary.count > 1 ? `${summary.count} · ${amount}` : amount;
 };

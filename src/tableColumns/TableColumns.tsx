@@ -25,6 +25,8 @@ import { useTableColumns } from './useTableColumns';
 //
 // Столбцы объявляются один раз массивом полей (соглашение — fields.tsx) над <List>, чтобы
 // кнопка работала и тогда, когда сама таблица не смонтирована (список пуст или грузится).
+// Если набор столбцов зависит от данных страницы — между ListBase и ListView (образец —
+// OrgShiftColumns в resources/orgShifts.tsx).
 
 export const TableColumns = ({
   tableId,

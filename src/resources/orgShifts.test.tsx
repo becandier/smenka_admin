@@ -2,7 +2,7 @@
 // admin.md, «Проверка»). Рендер в строку (без jsdom): данные списка — в кэше react-query, права
 // и тариф — подменённые хуки. Меню «Столбцы» (поповер) здесь не открыть: доступность столбца
 // видна по заголовку таблицы — меню строится из тех же столбцов (useTableColumns.menuColumns).
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { RecordContextProvider } from 'react-admin';
@@ -110,13 +110,9 @@ describe('Журнал смен: столбец «Штрафы»', () => {
     expect(html).not.toContain(encodeURIComponent(JSON.stringify({ shift_id: 's1' })));
   });
 
+  // Полная таблица случаев видимости — shiftPenaltiesSummary.test.ts; здесь — связка с журналом.
   it('penalties_summary: null (нет права на штрафы) — столбца нет', () => {
     const html = render(ROWS.map((row) => ({ ...row, penalties_summary: null })));
-    expect(headers(html)).toEqual(STANDARD_HEADERS);
-  });
-
-  it('старый бэк без поля — столбца нет', () => {
-    const html = render(ROWS.map((row) => ({ ...row, penalties_summary: undefined })));
     expect(headers(html)).toEqual(STANDARD_HEADERS);
   });
 
@@ -172,6 +168,7 @@ describe('Журнал смен: столбец «Штрафы»', () => {
       onSaveError: () => undefined,
     });
     store.setUser('u1');
+    onTestFinished(() => store.dispose());
 
     const { html } = renderListPage(
       'org-shifts',
@@ -197,7 +194,6 @@ describe('Журнал смен: столбец «Штрафы»', () => {
       'Переработка',
       'Штрафы',
     ]);
-    store.dispose();
   });
 });
 
@@ -223,9 +219,8 @@ describe('Деталь смены: строка «Штрафы»', () => {
     expect(renderRow(shift({ id: 's1' }))).toBe('Штрафы —');
   });
 
-  it('null или нет поля — строки нет', () => {
+  it('penalties_summary: null — строки нет', () => {
     expect(renderRow(shift({ penalties_summary: null }))).toBe('');
-    expect(renderRow(shift({ penalties_summary: undefined }))).toBe('');
   });
 
   it('без опции «Штрафы»: строка только при штрафах', () => {

@@ -1,4 +1,3 @@
-import type { MouseEvent } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { useRecordContext, type RaRecord } from 'react-admin';
 import { Link } from '@mui/material';
@@ -10,16 +9,13 @@ import {
   useShowShiftPenalties,
 } from './shiftPenaltiesSummary';
 
-// Штрафы смены в «Журнале смен» и детали смены (shift_penalties_column/admin.md): ячейка
-// столбца и строка детали. Сводка и правило видимости — shiftPenaltiesSummary.ts.
-
-// Ячейка журнала и деталь смены передают клик по ссылке только ей: строка журнала сама
-// кликабельна (rowClick="show"), без этого клик открыл бы ещё и деталь смены.
-const stopPropagation = (event: MouseEvent) => event.stopPropagation();
+// Ячейка столбца «Штрафы» журнала и строка детали смены (shift_penalties_column/admin.md);
+// сводка и правило видимости — shiftPenaltiesSummary.ts.
 
 // «—» без штрафов (и без сводки у отдельной смены), иначе сумма-ссылка на «Штрафы» этой смены
-// (deep-link фильтра react-admin, как ссылки из «Платежей»). nowrap — «2 · 1 500 ₽» не
-// переносится в узком столбце.
+// (deep-link фильтра react-admin, как ссылки из «Платежей»). stopPropagation — строка журнала
+// сама кликабельна (rowClick="show"), иначе открылась бы ещё и деталь смены. nowrap —
+// «2 · 1 500 ₽» не переносится в узком столбце.
 export const ShiftPenaltiesValue = ({ record }: { record: RaRecord }) => {
   const summary = penaltiesSummaryOf(record);
   if (summary === null || summary.count <= 0) return <>—</>;
@@ -27,7 +23,7 @@ export const ShiftPenaltiesValue = ({ record }: { record: RaRecord }) => {
     <Link
       component={RouterLink}
       to={shiftPenaltiesPath(String(record.id))}
-      onClick={stopPropagation}
+      onClick={(e) => e.stopPropagation()}
       sx={{ whiteSpace: 'nowrap' }}
     >
       {penaltiesSummaryLabel(summary)}
