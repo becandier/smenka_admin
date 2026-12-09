@@ -25,6 +25,8 @@ const messages = {
     // Новый реестр заполненных/незаполненных экземпляров чек-листов (checklist_reports).
     'checklist-instances': { name: 'Чек-лист |||| Чек-листы' },
     'org-shifts': { name: 'Смена |||| Смены' },
+    // Список штрафов организации (penalties_list).
+    penalties: { name: 'Штраф |||| Штрафы' },
     'penalty-templates': { name: 'Шаблон штрафа |||| Шаблоны штрафов' },
     // Справочник категорий ручных начислений (payroll_breakdown).
     'adjustment-categories': { name: 'Категория начислений |||| Категории начислений' },

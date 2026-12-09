@@ -11,6 +11,7 @@ import FactCheckIcon from '@mui/icons-material/FactCheck';
 import AccessTimeIcon from '@mui/icons-material/AccessTime';
 import HistoryIcon from '@mui/icons-material/History';
 import MoneyOffIcon from '@mui/icons-material/MoneyOff';
+import GavelIcon from '@mui/icons-material/Gavel';
 import PaidIcon from '@mui/icons-material/Paid';
 import LocalOfferIcon from '@mui/icons-material/LocalOffer';
 import ScheduleIcon from '@mui/icons-material/Schedule';
@@ -52,6 +53,7 @@ import {
   PenaltyTemplateCreate,
   PenaltyTemplateEdit,
 } from './resources/penaltyTemplates';
+import { PenaltyList } from './resources/penalties';
 import { AdjustmentList } from './resources/adjustments';
 import {
   AdjustmentCategoryList,
@@ -154,6 +156,8 @@ const ORG_RESOURCE_VIEWS: Record<OrgResource, Views & { icon: ComponentType }> =
   },
   'org-shifts': { list: OrgShiftList, show: OrgShiftShow, icon: AccessTimeIcon },
   'overtime-requests': { list: OvertimeRequestList, icon: MoreTimeIcon },
+  // Список штрафов организации (penalties_list) — только list; действия внутри страницы.
+  penalties: { list: PenaltyList, icon: GavelIcon },
   'penalty-templates': {
     list: PenaltyTemplateList,
     create: PenaltyTemplateCreate,
