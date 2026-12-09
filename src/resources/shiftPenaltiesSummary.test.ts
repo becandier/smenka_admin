@@ -1,7 +1,10 @@
 // Сводка штрафов смены (shift_penalties_column/admin.md, «Проверка»): формат ячейки, ссылка
-// на «Штрафы» с shift_id, правило видимости (null/без поля, тариф без «Штрафов»).
+// на «Штрафы» с shift_id, правило видимости (null/без поля, тариф без «Штрафов», раздел закрыт),
+// обновление сводки смены после назначения штрафа.
 import { describe, expect, it } from 'vitest';
+import { QueryClient } from '@tanstack/react-query';
 import {
+  invalidateShiftPenalties,
   penaltiesSummaryLabel,
   penaltiesSummaryOf,
   shiftPenaltiesPath,
@@ -54,18 +57,39 @@ describe('shiftPenaltiesPath', () => {
 describe('showShiftPenalties', () => {
   const none = rub(0, 0);
   const some = rub(1, 50000);
+  const allowed = { hasFines: true, canViewPenalties: true };
 
-  it('с опцией «Штрафы» — показываем, даже если штрафов на странице нет', () => {
-    expect(showShiftPenalties([none, none], true)).toBe(true);
+  it('с опцией «Штрафы» и доступом к разделу — показываем, даже если штрафов нет', () => {
+    expect(showShiftPenalties([none, none], allowed)).toBe(true);
   });
 
   it('без опции — никогда, даже со штрафами до даунгрейда', () => {
-    expect(showShiftPenalties([none, none], false)).toBe(false);
-    expect(showShiftPenalties([none, some], false)).toBe(false);
+    const noFines = { ...allowed, hasFines: false };
+    expect(showShiftPenalties([none, none], noFines)).toBe(false);
+    expect(showShiftPenalties([none, some], noFines)).toBe(false);
+  });
+
+  it('раздел «Штрафы» закрыт (super_admin без роли) — не показываем, хотя сводка пришла', () => {
+    expect(showShiftPenalties([some], { ...allowed, canViewPenalties: false })).toBe(false);
   });
 
   it('сводки нет ни у одной смены (нет права или старый бэк) — не показываем', () => {
-    expect(showShiftPenalties([null, null], true)).toBe(false);
-    expect(showShiftPenalties([], true)).toBe(false);
+    expect(showShiftPenalties([null, null], allowed)).toBe(false);
+    expect(showShiftPenalties([], allowed)).toBe(false);
+  });
+});
+
+describe('invalidateShiftPenalties', () => {
+  it('после назначения штрафа перезапрашивается getOne именно этой смены', async () => {
+    const queryClient = new QueryClient();
+    // Ключи — как у useGetOne react-admin: [resource, 'getOne', { id, meta }].
+    const key = (id: string) => ['org-shifts', 'getOne', { id, meta: undefined }];
+    queryClient.setQueryData(key('s1'), { id: 's1', penalties_summary: rub(0, 0) });
+    queryClient.setQueryData(key('s2'), { id: 's2', penalties_summary: rub(0, 0) });
+
+    await invalidateShiftPenalties(queryClient, 's1');
+
+    expect(queryClient.getQueryState(key('s1'))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(key('s2'))?.isInvalidated).toBe(false);
   });
 });

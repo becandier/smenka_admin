@@ -7,17 +7,22 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { RecordContextProvider } from 'react-admin';
 
-const access = vi.hoisted(() => ({ hasFines: true }));
+// orgAccess: null — owner (полный доступ); для super_admin — настоящий computeOrgAccess.
+const access = vi.hoisted(() => {
+  const state: { hasFines: boolean; orgAccess: unknown } = { hasFines: true, orgAccess: null };
+  return state;
+});
 
 vi.mock('../utils/useOrgAccess', () => ({
   useSectionReadOnly: () => false,
-  useOrgAccess: () => ({ can: () => true, isSuper: false, isOrgManager: true }),
+  useOrgAccess: () => access.orgAccess ?? { can: () => true, isSuper: false, isOrgManager: true },
 }));
 vi.mock('../subscription/SubscriptionContext', () => ({
   useHasFeature: () => access.hasFines,
   useIsReadOnly: () => false,
 }));
 
+import { computeOrgAccess } from '../access';
 import { OrgShiftList } from './orgShifts';
 import { ShiftPenaltiesRow } from './shiftPenalties';
 import { LOCAL_STORAGE_KEY, TableLayoutStore } from '../tableColumns/store';
@@ -89,8 +94,13 @@ const penaltiesCells = (html: string): string[] => {
 
 silenceServerLayoutEffectWarnings();
 
+// super_admin без роли в организации: раздел «Штрафы» ему закрыт (access.ts), сводку бэк отдаёт.
+const superAdminAccess = () =>
+  computeOrgAccess({ role: 'super_admin', organizations: [] }, 'org-1');
+
 beforeEach(() => {
   access.hasFines = true;
+  access.orgAccess = null;
 });
 
 describe('Журнал смен: столбец «Штрафы»', () => {
@@ -118,6 +128,11 @@ describe('Журнал смен: столбец «Штрафы»', () => {
 
   it('без опции «Штрафы» — столбца нет, даже со штрафами до даунгрейда', () => {
     access.hasFines = false;
+    expect(headers(render())).toEqual(STANDARD_HEADERS);
+  });
+
+  it('super_admin без роли в организации — столбца нет: раздел «Штрафы» ему закрыт', () => {
+    access.orgAccess = superAdminAccess();
     expect(headers(render())).toEqual(STANDARD_HEADERS);
   });
 
@@ -214,6 +229,11 @@ describe('Деталь смены: строка «Штрафы»', () => {
 
   it('penalties_summary: null — строки нет', () => {
     expect(renderRow(shift({ penalties_summary: null }))).toBe('');
+  });
+
+  it('super_admin без роли в организации — строки нет', () => {
+    access.orgAccess = superAdminAccess();
+    expect(renderRow(shift({ id: 's2', penalties_summary: summary(1, 50000) }))).toBe('');
   });
 
   it('без опции «Штрафы» — строки нет, даже со штрафами', () => {

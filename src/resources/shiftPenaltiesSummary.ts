@@ -1,6 +1,9 @@
+import { useCallback } from 'react';
 import type { RaRecord } from 'react-admin';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useHasFeature } from '../subscription/SubscriptionContext';
 import { formatMoneyMinor } from '../utils/format';
+import { useOrgAccess } from '../utils/useOrgAccess';
 
 // Штрафы смены в «Журнале смен» и детали смены (shift_penalties_column/admin.md): сводка,
 // подпись, ссылка и правило видимости. Компоненты — shiftPenalties.tsx.
@@ -31,15 +34,38 @@ export const shiftPenaltiesPath = (shiftId: string): string =>
   `/penalties?${new URLSearchParams({ filter: JSON.stringify({ shift_id: shiftId }) }).toString()}`;
 
 // Показывать ли штрафы для набора смен (страница журнала или одна смена в детали): в тарифе
-// есть «Штрафы» и сводка пришла (есть право penalties:view, новый бэк). Без опции — никогда,
-// даже со штрафами, выписанными до даунгрейда (решение аналитика 2026-12-09: столбец не
-// «прыгает» при листании, старые штрафы видны на странице «Штрафы»).
+// есть «Штрафы», сводка пришла (есть право penalties:view, новый бэк) и раздел «Штрафы»
+// открыт в кабинете — ссылка ведёт туда. Без опции — никогда, даже со штрафами, выписанными
+// до даунгрейда (решение аналитика 2026-12-09: столбец не «прыгает» при листании, старые
+// штрафы видны на странице «Штрафы»). Раздел закрыт super_admin без роли owner/admin
+// (access.ts), хотя бэк отдаёт ему сводку.
 export const showShiftPenalties = (
   summaries: readonly (PenaltiesSummary | null)[],
-  hasFines: boolean,
-): boolean => hasFines && summaries.some((s) => s !== null);
+  { hasFines, canViewPenalties }: { hasFines: boolean; canViewPenalties: boolean },
+): boolean => hasFines && canViewPenalties && summaries.some((s) => s !== null);
 
 export const useShowShiftPenalties = (records: readonly RaRecord[]): boolean => {
   const hasFines = useHasFeature('fines');
-  return showShiftPenalties(records.map(penaltiesSummaryOf), hasFines);
+  const { can } = useOrgAccess();
+  return showShiftPenalties(records.map(penaltiesSummaryOf), {
+    hasFines,
+    canViewPenalties: can('penalties', 'view'),
+  });
+};
+
+// Штраф назначен из детали смены: penalties_summary в её getOne устарел — перезапросить, иначе
+// строка «Штрафы» показывает старое до перезагрузки. Ключ — как у useGetOne react-admin
+// ([resource, 'getOne', { id, meta }]); частичное совпадение без meta.
+export const invalidateShiftPenalties = (
+  queryClient: QueryClient,
+  shiftId: string,
+): Promise<void> =>
+  queryClient.invalidateQueries({ queryKey: ['org-shifts', 'getOne', { id: shiftId }] });
+
+export const useInvalidateShiftPenalties = (): ((shiftId: string) => Promise<void>) => {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (shiftId: string) => invalidateShiftPenalties(queryClient, shiftId),
+    [queryClient],
+  );
 };
