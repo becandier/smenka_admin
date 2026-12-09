@@ -16,7 +16,6 @@ import {
 } from 'react-admin';
 import {
   Alert,
-  Autocomplete,
   Box,
   Button,
   Card,
@@ -55,6 +54,10 @@ import { formatMemberNameFlat } from '../utils/memberName';
 import { useOrgAccess, useSectionReadOnly } from '../utils/useOrgAccess';
 import { penaltySubmitData, type PenaltyFormErrors } from './penaltyForm';
 import { MemberNameCell } from '../components/MemberNameCell';
+import {
+  MemberAutocomplete,
+  type MemberAutocompleteOption,
+} from '../components/MemberAutocomplete';
 import { MemberSelectFilter } from '../components/MemberSelectFilter';
 import { DateRangeAlert } from '../components/DateRangeAlert';
 import { RestoreButton } from '../components/RestoreButton';
@@ -83,7 +86,7 @@ export interface Penalty {
   occurred_at: string;
   comment: string | null;
   created_by_user_id: string;
-  created_by_name: string;
+  created_by_name?: string;
   created_at: string;
   updated_at: string;
   organization_timezone?: string | null;
@@ -101,11 +104,8 @@ interface ShiftOption {
   label: string;
 }
 
-interface MemberOption {
-  id: string; // organization_members.id
+interface MemberOption extends MemberAutocompleteOption {
   user_id: string;
-  user_name: string;
-  display_name: string | null;
 }
 
 type AmountSource = 'template' | 'custom';
@@ -275,24 +275,15 @@ const PenaltyFormDialog = ({
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           {pickMember ? (
-            <Autocomplete
+            <MemberAutocomplete
               options={members ?? []}
               value={pickedMember}
-              getOptionLabel={(o) => formatMemberNameFlat(o)}
-              isOptionEqualToValue={(o, v) => o.id === v.id}
-              onChange={(_, value) => {
+              error={errors.member}
+              onChange={(value) => {
                 setPickedMember(value);
                 setShiftId('');
                 setErrors((prev) => ({ ...prev, member: undefined, shift: undefined }));
               }}
-              renderInput={(params) => (
-                <TextField
-                  {...params}
-                  label="Сотрудник"
-                  error={Boolean(errors.member)}
-                  helperText={errors.member}
-                />
-              )}
             />
           ) : (
             memberLabel && <TextField label="Сотрудник" value={memberLabel} disabled />

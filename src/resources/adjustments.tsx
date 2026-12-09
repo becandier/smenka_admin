@@ -7,17 +7,14 @@ import {
   SelectInput,
   DateInput,
   FilterButton,
-  ListContextProvider,
   TopToolbar,
   useDataProvider,
   useGetList,
-  useListContext,
   useNotify,
   useRefresh,
   type RaRecord,
 } from 'react-admin';
 import {
-  Autocomplete,
   Box,
   Button,
   Dialog,
@@ -39,7 +36,6 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import {
   ADJUSTMENT_TYPE_CHOICES,
   adjustmentErrorMessage,
-  adjustmentTypeOf,
   formatMoneyMinor,
   formatRubles,
   formatSignedMoneyMinor,
@@ -47,12 +43,15 @@ import {
   shiftStatusLabel,
 } from '../utils/format';
 import { utcIsoToZonedParts, zonedDayStartToUtcIso } from '../utils/dates';
-import { formatMemberNameFlat } from '../utils/memberName';
 import { useOrgTimezone } from '../utils/useOrgTimezone';
 import { useSectionReadOnly } from '../utils/useOrgAccess';
 import { MemberSelectFilter } from '../components/MemberSelectFilter';
 import { DateRangeAlert } from '../components/DateRangeAlert';
 import { MemberNameCell } from '../components/MemberNameCell';
+import {
+  MemberAutocomplete,
+  type MemberAutocompleteOption,
+} from '../components/MemberAutocomplete';
 import { RestoreButton } from '../components/RestoreButton';
 import { wideDatagridScrollSx } from '../theme';
 import { OrganizationTimeText } from '../components/TimeText';
@@ -102,11 +101,8 @@ interface CurrentRate {
   effective_from: string;
 }
 
-interface RawMember {
-  id: string;
+interface RawMember extends MemberAutocompleteOption {
   user_id: string;
-  user_name: string;
-  display_name: string | null;
   current_rate: CurrentRate | null;
 }
 
@@ -212,12 +208,6 @@ export const AdjustmentFormDialog = ({
         }
       : null;
 
-  const memberOptions = (members ?? []).map((m) => ({
-    id: m.id,
-    userId: m.user_id,
-    user_name: m.user_name,
-    display_name: m.display_name ?? null,
-  }));
   const currentMember = (members ?? []).find((m) => m.id === memberId) ?? null;
   const hourlyRate =
     currentMember?.current_rate && currentMember.current_rate.rate_type === 'hourly'
@@ -378,25 +368,16 @@ export const AdjustmentFormDialog = ({
           {lockedMember ? (
             <MuiTextField label="Сотрудник" value={lockedMember.label} disabled />
           ) : (
-            <Autocomplete
-              options={memberOptions}
-              value={memberOptions.find((o) => o.id === memberId) ?? null}
-              getOptionLabel={(o) => formatMemberNameFlat(o)}
-              isOptionEqualToValue={(o, v) => o.id === v.id}
+            <MemberAutocomplete
+              options={members ?? []}
+              value={currentMember}
               disabled={Boolean(editing)}
-              onChange={(_, value) => {
+              error={errors.member}
+              onChange={(value) => {
                 setMemberId(value?.id ?? '');
-                setSelectedUserId(value?.userId ?? null);
+                setSelectedUserId(value?.user_id ?? null);
                 setShiftId('');
               }}
-              renderInput={(params) => (
-                <MuiTextField
-                  {...params}
-                  label="Сотрудник"
-                  error={Boolean(errors.member)}
-                  helperText={errors.member}
-                />
-              )}
             />
           )}
 
@@ -713,37 +694,18 @@ const AdjustmentsEmpty = () => (
   </Box>
 );
 
-// «Тип» (доплата/удержание) — фильтр по знаку суммы, применяется на клиенте поверх уже
-// полученной страницы (admin.md §4.1: «фильтруется на клиенте»; сервер такого параметра
-// не знает — см. dataProvider.getList, filterKeys для 'adjustments' его не включает).
-const AdjustmentDatagrid = () => {
-  const listContext = useListContext();
-  const { data, isPending, filterValues } = listContext;
-  const type = (filterValues?.type as string | undefined) ?? 'all';
-
-  const filteredData = useMemo(() => {
-    if (type === 'all') return data ?? [];
-    return (data ?? []).filter((r) => adjustmentTypeOf(r.amount_minor) === type);
-  }, [data, type]);
-
-  if (!isPending && filteredData.length === 0) return <AdjustmentsEmpty />;
-
-  return (
-    // Спред дискриминированного union ListControllerResult с точечной подменой data —
-    // известная типовая шероховатость react-admin (total/isPending и т.п. остаются из той же
-    // ветки, что и до подмены, просто TS не может это доказать после spread) — приведение типа
-    // к тому же самому объявленному типу, форму объекта не меняем.
-    <ListContextProvider value={{ ...listContext, data: filteredData } as typeof listContext}>
-      <ColumnsDatagrid
-        bulkActionButtons={false}
-        // unified_soft_delete: удалённые строки (include_deleted=true) визуально погашены —
-        // тот же приём, что у смен (manual_time_entry §1.3, см. orgShifts.tsx).
-        rowSx={(record) => (record.is_deleted ? { opacity: 0.55 } : {})}
-        sx={wideDatagridScrollSx}
-      />
-    </ListContextProvider>
-  );
-};
+// «Тип» (доплата/удержание) фильтрует сервер (dataProvider.getList, параметр `type`): пустое
+// состояние и пагинация — по его ответу.
+const AdjustmentDatagrid = () => (
+  <ColumnsDatagrid
+    bulkActionButtons={false}
+    empty={<AdjustmentsEmpty />}
+    // unified_soft_delete: удалённые строки (include_deleted=true) визуально погашены —
+    // тот же приём, что у смен (manual_time_entry §1.3, см. orgShifts.tsx).
+    rowSx={(record) => (record.is_deleted ? { opacity: 0.55 } : {})}
+    sx={wideDatagridScrollSx}
+  />
+);
 
 // Фильтр по категории (payroll_breakdown): живые категории + «Без категории» (`none`).
 const CategoryFilterInput = (props: { source: string; label: string; alwaysOn?: boolean }) => {

@@ -824,25 +824,30 @@ export const dataProvider: DataProvider = {
     }
     if (resource === 'adjustments') {
       // Ручные начисления/удержания (manual_time_entry, B2): фикс-сортировка бэка
-      // occurred_at DESC → withSort:false, та же семантика, что и penalties. `type`
-      // (доплата/удержание/все) — клиентский фильтр по знаку суммы (admin.md §4.1:
-      // «фильтруется на клиенте»), в filterKeys НЕ входит — на сервер не уходит,
-      // применяется в AdjustmentDatagrid поверх уже полученной страницы. include_deleted
-      // (unified_soft_delete) — показать отменённые/удалённые начисления для восстановления.
-      // category_id (payroll_breakdown) — UUID категории или спецзначение `none`.
-      return orgServerList(params, {
-        path: 'adjustments',
-        defaultSort: 'occurred_at',
-        filterKeys: [
-          'member_id',
-          'shift_id',
-          'date_from',
-          'date_to',
-          'include_deleted',
-          'category_id',
-        ],
-        withSort: false,
-      });
+      // occurred_at DESC → withSort:false, та же семантика, что и penalties. `type` —
+      // доплата/удержание (`credit`/`debit`), фильтруется на сервере вместе с пагинацией
+      // (penalties_list, дополнение backend.md); «Все» (`all`) и прочие значения не шлём.
+      // include_deleted (unified_soft_delete) — показать отменённые/удалённые начисления для
+      // восстановления. category_id (payroll_breakdown) — UUID категории или спецзначение `none`.
+      const filter = { ...(params.filter ?? {}) } as Record<string, unknown>;
+      if (filter.type !== 'credit' && filter.type !== 'debit') delete filter.type;
+      return orgServerList(
+        { ...params, filter },
+        {
+          path: 'adjustments',
+          defaultSort: 'occurred_at',
+          filterKeys: [
+            'member_id',
+            'shift_id',
+            'date_from',
+            'date_to',
+            'include_deleted',
+            'category_id',
+            'type',
+          ],
+          withSort: false,
+        },
+      );
     }
     if (resource === 'test-templates') {
       // Реестр шаблонов тестов (unified_soft_delete: archived→include_deleted, тесты — часть
