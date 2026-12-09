@@ -862,7 +862,15 @@ const ShiftFilterInput = (props: Omit<TextInputProps, 'format'>) => {
     : enabled && isPending
       ? 'Загрузка…'
       : 'Выбранная смена';
-  return <TextInput {...props} format={() => shiftText} InputProps={{ readOnly: true }} />;
+  // Ширина — под «Имя Фамилия · 08.12.2026, 09:00» без обрезки.
+  return (
+    <TextInput
+      {...props}
+      format={() => shiftText}
+      InputProps={{ readOnly: true }}
+      sx={{ minWidth: 300 }}
+    />
+  );
 };
 
 // Источники фильтров — ровно параметры GET .../penalties (dataProvider.getList, filterKeys).
