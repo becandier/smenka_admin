@@ -5,12 +5,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DataProvider } from 'react-admin';
 
-const access = vi.hoisted(() => ({ readOnly: false, hasFines: true }));
+const access = vi.hoisted(() => ({ readOnly: false, hasFines: true, canShifts: true }));
 const fetchMock = vi.hoisted(() => vi.fn());
 
 vi.mock('../utils/useOrgAccess', () => ({
   useSectionReadOnly: () => access.readOnly,
-  useOrgAccess: () => ({ can: () => true }),
+  useOrgAccess: () => ({
+    can: (section: string) => section !== 'shifts' || access.canShifts,
+  }),
 }));
 vi.mock('../subscription/SubscriptionContext', () => ({
   useHasFeature: () => access.hasFines,
@@ -24,6 +26,7 @@ vi.mock('../config', async (importOriginal) => ({
 
 import { PenaltyList } from './penalties';
 import { penaltySubmitData } from './penaltyForm';
+import { shiftPenaltiesPath } from './shiftPenaltiesSummary';
 import { dataProvider } from '../providers/dataProvider';
 import {
   buttonLabels,
@@ -74,6 +77,7 @@ silenceServerLayoutEffectWarnings();
 beforeEach(() => {
   access.readOnly = false;
   access.hasFines = true;
+  access.canShifts = true;
   fetchMock.mockReset();
 });
 
@@ -165,6 +169,7 @@ describe('PenaltyList: фильтры', () => {
   it('фильтры страницы уходят в GET .../penalties', async () => {
     const filter = {
       member_id: 'm1',
+      shift_id: 's1',
       date_from: '2026-12-01',
       date_to: '2026-12-09',
       include_deleted: true,
@@ -174,7 +179,7 @@ describe('PenaltyList: фильтры', () => {
       displayedFilters: JSON.stringify({ date_from: true, date_to: true }),
     }).toString()}`;
     const { html, queryClient } = render(url);
-    for (const name of ['member_id', 'date_from', 'date_to', 'include_deleted']) {
+    for (const name of ['member_id', 'shift_id', 'date_from', 'date_to', 'include_deleted']) {
       expect(html).toContain(`name="${name}"`);
     }
 
@@ -194,10 +199,65 @@ describe('PenaltyList: фильтры', () => {
       limit: '10',
       offset: '0',
       member_id: 'm1',
+      shift_id: 's1',
       date_from: '2026-11-30T21:00:00.000Z',
       date_to: '2026-12-09T20:59:59.999Z',
       include_deleted: 'true',
     });
+  });
+});
+
+describe('PenaltyList: фильтр по смене (ссылка из журнала смен)', () => {
+  // Ровно та ссылка, которую строят столбец и деталь «Штрафы» журнала смен.
+  const shiftUrl = shiftPenaltiesPath('s1');
+  const shiftRecord = {
+    id: 's1',
+    user_name: 'Иван Петров',
+    display_name: null,
+    started_at: '2026-12-08T06:00:00Z',
+    organization_timezone: 'Europe/Moscow',
+  };
+
+  // Передачу shift_id в GET .../penalties проверяет «фильтры страницы уходят в GET».
+  it('ссылка из журнала применяет фильтр по смене', () => {
+    const { queryClient } = render(shiftUrl);
+    const [query] = queryClient.getQueryCache().findAll({ queryKey: ['penalties', 'getList'] });
+    const params = query.queryKey[2] as Parameters<DataProvider['getList']>[1];
+    expect(params.filter).toEqual({ shift_id: 's1', __organization_timezone: 'Europe/Moscow' });
+  });
+
+  // Обёртка фильтра в FilterForm: от data-source="shift_id" до следующего фильтра.
+  const shiftField = (html: string): string => {
+    const start = html.indexOf('data-source="shift_id"');
+    if (start < 0) return '';
+    const next = html.indexOf('data-source=', start + 1);
+    return html.slice(start, next < 0 ? undefined : next);
+  };
+  const shiftInput = (html: string): string =>
+    /<input[^>]*name="shift_id"[^>]*>/.exec(html)?.[0] ?? '';
+
+  it('видно поле «Смена» с сотрудником и началом смены, со штатной кнопкой снятия', () => {
+    const { html } = renderListPage('penalties', <PenaltyList />, ROWS, shiftUrl, (client) =>
+      client.setQueryDefaults(['org-shifts', 'getOne'], { initialData: shiftRecord }),
+    );
+    const field = shiftField(html);
+    expect(text(field)).toContain('Смена');
+    expect(field).toContain('hide-filter');
+    const input = shiftInput(field);
+    expect(input).toContain('readonly=""');
+    expect(input).not.toContain('disabled');
+    expect(input).toContain('value="Иван Петров · 08.12.2026, 09:00"');
+  });
+
+  it('пока смена грузится — «Загрузка…»; без доступа к журналу смен — «Выбранная смена»', () => {
+    // Без данных getOne запрос в рендере в строку остаётся в ожидании.
+    expect(shiftInput(render(shiftUrl).html)).toContain('value="Загрузка…"');
+    access.canShifts = false;
+    expect(shiftInput(render(shiftUrl).html)).toContain('value="Выбранная смена"');
+  });
+
+  it('без фильтра по смене поля «Смена» нет', () => {
+    expect(render().html).not.toContain('name="shift_id"');
   });
 });
 
