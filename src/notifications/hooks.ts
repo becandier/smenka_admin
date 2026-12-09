@@ -3,10 +3,10 @@
 // колокольчик, popover и страница «Уведомления» видели одни и те же данные.
 import { useCallback, useEffect, useRef } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useDataProvider, useNotify, usePermissions, useRedirect } from 'react-admin';
+import { useDataProvider, useNotify, usePermissions } from 'react-admin';
 import { useCurrentOrg } from '../orgContext';
 import type { Permissions } from '../providers/authProvider';
-import { useSwitchOrg } from '../utils/useSwitchOrg';
+import { useGoTo, useSwitchOrg, type SwitchOrgOptions } from '../utils/useSwitchOrg';
 import {
   parseNotificationPage,
   parseUnreadCount,
@@ -115,18 +115,22 @@ export const useMarkAllNotificationsRead = (): (() => Promise<void>) => {
 // Клик по уведомлению: POST /read (если не прочитано), затем навигация по типу
 // (navigation.ts). Уведомление другой организации переключает организацию (useSwitchOrg).
 // Возвращает принятое решение — popover закрывается, только если был переход.
-export const useOpenNotification = (): ((n: AppNotification) => Promise<NotificationTarget>) => {
+// replace — переход заменяет текущую запись истории (открытие push с маршрута /push/:id).
+export const useOpenNotification = (): ((
+  n: AppNotification,
+  options?: SwitchOrgOptions,
+) => Promise<NotificationTarget>) => {
   const dataProvider = useDataProvider();
   const notify = useNotify();
   const queryClient = useQueryClient();
   const { permissions } = usePermissions<Permissions>();
   const { org } = useCurrentOrg();
-  const redirect = useRedirect();
+  const goTo = useGoTo();
   const switchOrg = useSwitchOrg();
   const currentOrgId = org?.id ?? null;
 
   return useCallback(
-    async (n: AppNotification) => {
+    async (n: AppNotification, options?: SwitchOrgOptions) => {
       const target = resolveNotificationTarget(n, permissions, currentOrgId);
       if (!n.is_read) {
         try {
@@ -148,12 +152,22 @@ export const useOpenNotification = (): ((n: AppNotification) => Promise<Notifica
         }
       }
       if (target.kind === 'navigate') {
-        if (target.switchTo) switchOrg(target.switchTo, target.path);
-        else redirect(target.path);
+        if (target.switchTo) switchOrg(target.switchTo, target.path, options);
+        else goTo(target.path, options);
       }
       return target;
     },
-    [dataProvider, notify, queryClient, permissions, currentOrgId, redirect, switchOrg],
+    [dataProvider, notify, queryClient, permissions, currentOrgId, goTo, switchOrg],
+  );
+};
+
+// Новое уведомление пришло push'ем, пока вкладка видна (web_push): счётчик и открытые списки
+// перечитываются сразу, не дожидаясь опроса раз в 60 с.
+export const useRefreshNotifications = (): (() => void) => {
+  const queryClient = useQueryClient();
+  return useCallback(
+    () => void queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY }),
+    [queryClient],
   );
 };
 

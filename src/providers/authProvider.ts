@@ -1,8 +1,18 @@
 import { AuthProvider } from 'react-admin';
-import { API_BASE_URL, getAccessToken, getRefreshToken, setTokens, clearTokens } from '../config';
+import {
+  API_BASE_URL,
+  clearAccessToken,
+  clearTokens,
+  getAccessToken,
+  getRefreshToken,
+  resetCurrentOrg,
+  setTokens,
+} from '../config';
 import { postJsonRaw } from './httpJson';
 import { fetchWithAuthRetry } from './tokenRefresh';
 import { getCurrentOrgId } from '../config';
+import { logoutRequestBody } from '../push/model';
+import { beginPushLogout, finishPushLogout, retryPendingPushUnsubscribe } from '../push/session';
 import {
   actionLevel,
   canAccessTarget,
@@ -167,6 +177,41 @@ const loadPermissionsCached = (): Promise<Permissions> => {
   return pending;
 };
 
+// Конец сессии этого браузера — logout и вход поверх ещё живой сессии (вошли под другим
+// аккаунтом из старой вкладки или «Назад» на экран входа): бэк узнаёт о выходе по refresh-токену
+// и удаляет устройство по push_token (web_push/admin.md §4), push этого браузера отписывается
+// (push/session.ts), токены стираются. Выход локально выполняется, даже если бэк недоступен.
+//
+// Токены стираются синхронно, до запроса: пока POST /auth/logout висит, можно войти снова (в этой
+// или другой вкладке), и поздний clearTokens() стёр бы уже новые токены; а оставшийся refresh
+// позволил бы запросу без access «оживить» сессию через /auth/refresh. Параллельные вызовы
+// (несколько 401 подряд → несколько logout) ждут уже начатый выход, второго POST и второй
+// отписки нет.
+let sessionEnding: Promise<void> | null = null;
+
+const endSession = (): Promise<void> => {
+  const refresh = getRefreshToken();
+  if (sessionEnding && refresh === null && getAccessToken() === null) return sessionEnding;
+  const pushDevice = beginPushLogout();
+  clearTokens();
+  permissionsCache = null;
+  const ending = (async () => {
+    if (refresh) {
+      try {
+        await post('/auth/logout', logoutRequestBody(refresh, pushDevice));
+      } catch {
+        // выход локально даже если бэк недоступен
+      }
+    }
+    finishPushLogout();
+  })();
+  sessionEnding = ending;
+  void ending.finally(() => {
+    if (sessionEnding === ending) sessionEnding = null;
+  });
+  return ending;
+};
+
 export const authProvider: AuthProvider = {
   login: async (params: LoginParams) => {
     let data: any;
@@ -198,22 +243,16 @@ export const authProvider: AuthProvider = {
     if (!data?.access_token || !data?.refresh_token) {
       throw new Error('Ошибка авторизации: сервер не вернул токены');
     }
+    // Вход поверх живой сессии этого браузера — сначала она завершается, как при выходе: push
+    // прежнего аккаунта не должен остаться за браузером.
+    if (getAccessToken() || getRefreshToken()) await endSession();
+    resetCurrentOrg();
     setTokens(data.access_token, data.refresh_token);
     permissionsCache = null;
+    void retryPendingPushUnsubscribe().catch(() => undefined);
   },
 
-  logout: async () => {
-    const refresh = getRefreshToken();
-    if (refresh) {
-      try {
-        await post('/auth/logout', { refresh_token: refresh });
-      } catch {
-        // выход локально даже если бэк недоступен
-      }
-    }
-    clearTokens();
-    permissionsCache = null;
-  },
+  logout: endSession,
 
   checkAuth: () =>
     getAccessToken() ? Promise.resolve() : Promise.reject(new Error('Не авторизован')),
@@ -224,7 +263,8 @@ export const authProvider: AuthProvider = {
     // (single-flight refresh, см. tokenRefresh.ts) и провалился — сессия реально мертва.
     // Успешный silent refresh до checkError не доходит вообще (исходный запрос уже отработал).
     if (status === 401) {
-      clearTokens();
+      // Refresh остаётся до logout, который react-admin вызовет следом (config.ts → clearAccessToken).
+      clearAccessToken();
       return Promise.reject(new Error('Сессия истекла'));
     }
     // 403 — нет прав на конкретное действие; не разлогиниваем.
@@ -246,7 +286,7 @@ export const authProvider: AuthProvider = {
       // Сеть/5xx сессию не трогаем: пробрасываем как есть, checkError на не-401 резолвится
       // без ложного логаута, а Dashboard покажет ошибку вместо вечного спиннера.
       const status = (error as { status?: number })?.status;
-      if (status === 401) clearTokens();
+      if (status === 401) clearAccessToken();
       throw error;
     }
   },

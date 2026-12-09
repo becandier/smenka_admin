@@ -24,6 +24,7 @@ import type {
 import { reportTariffGateError } from '../subscription/tariffErrorBus';
 import { reportForbiddenError } from './forbiddenErrorBus';
 import type { AccessLevel } from '../access';
+import type { PushDeviceBody } from '../push/model';
 import type {
   AdminPaymentsTotals,
   BillingCheckoutRequest,
@@ -1597,6 +1598,17 @@ export const dataProvider: DataProvider = {
   markNotificationRead: (notificationId: string) =>
     request(`/notifications/${encodeURIComponent(notificationId)}/read`, { method: 'POST' }),
   markAllNotificationsRead: () => request('/notifications/read-all', { method: 'POST' }),
+  // Одно уведомление — открыть его по нажатию на push (web_push/backend.md). Чужое или
+  // несуществующее — 404 NOTIFICATION_NOT_FOUND.
+  getNotification: (notificationId: string) =>
+    request(`/notifications/${encodeURIComponent(notificationId)}`),
+
+  // --- Push-уведомления в браузере (web_push/backend.md, «API»; разбор — src/push/model.ts) ---
+  getPushConfig: () => request('/push/config'),
+  registerPushDevice: (body: PushDeviceBody) =>
+    request('/push/devices', { method: 'POST', body: JSON.stringify(body) }),
+  deletePushDevice: (deviceId: string) =>
+    request(`/push/devices/${encodeURIComponent(deviceId)}`, { method: 'DELETE' }),
 
   // --- Личные настройки пользователя (table_column_settings/backend.md) ---
   // Значения непрозрачны для бэка; формат раскладки таблиц — src/tableColumns/layout.ts.

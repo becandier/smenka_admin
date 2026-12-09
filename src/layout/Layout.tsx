@@ -62,6 +62,8 @@ import { SubscriptionBannerBar } from '../subscription/SubscriptionBanner';
 import { TariffErrorAlertBar } from '../subscription/TariffErrorAlert';
 import { ForbiddenNotifier } from '../components/ForbiddenNotifier';
 import { TableLayoutProvider } from '../tableColumns/TableLayoutProvider';
+import { PushProvider } from '../push/PushProvider';
+import { PushBanner } from '../push/PushBanner';
 
 // AppBar — фирменный синий (primary). Лок-ап слева у TitlePortal; на синем фоне —
 // версия -inverse (белая). Бренд-цвета берём из темы, не хардкодом.
@@ -626,12 +628,16 @@ export const Layout = ({ children }: { children: ReactNode }) => (
   <SubscriptionProvider>
     {/* Раскладки столбцов таблиц текущего пользователя (table_column_settings). */}
     <TableLayoutProvider>
-      <RaLayout appBar={MyAppBar} menu={MyMenu}>
-        <SubscriptionBannerBar />
-        <TariffErrorAlertBar />
-        <ForbiddenNotifier />
-        {children}
-      </RaLayout>
+      {/* Push-уведомления в этом браузере (web_push): регистрация, плашка, переключатель. */}
+      <PushProvider>
+        <RaLayout appBar={MyAppBar} menu={MyMenu}>
+          <SubscriptionBannerBar />
+          <PushBanner />
+          <TariffErrorAlertBar />
+          <ForbiddenNotifier />
+          {children}
+        </RaLayout>
+      </PushProvider>
     </TableLayoutProvider>
   </SubscriptionProvider>
 );

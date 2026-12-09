@@ -29,10 +29,10 @@ export const NOTIFICATIONS_PATH = '/notifications';
 export const MAX_NOTIFICATIONS_PAGE = 50;
 export const BELL_PREVIEW_LIMIT = 10;
 
-const nonEmptyString = (value: unknown): string | null =>
+export const nonEmptyString = (value: unknown): string | null =>
   typeof value === 'string' && value !== '' ? value : null;
 
-const asRecord = (value: unknown): Record<string, unknown> =>
+export const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};

@@ -22,6 +22,7 @@ import {
   useUnreadNotificationsCount,
 } from './hooks';
 import { NotificationFeed } from './NotificationList';
+import { PushToggle } from '../push/PushToggle';
 
 const PREVIEW_QUERY = { limit: BELL_PREVIEW_LIMIT, offset: 0, unread: false };
 
@@ -54,6 +55,8 @@ const BellPopoverContent = ({
           dense
         />
       </Box>
+      {/* Push в этом браузере (web_push); скрыт, если push недоступен. */}
+      <PushToggle />
       <Divider />
       <Box sx={{ p: 1, textAlign: 'center' }}>
         <Button size="small" onClick={onAll}>

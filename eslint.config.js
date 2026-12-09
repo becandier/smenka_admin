@@ -49,6 +49,17 @@ export default defineConfig(
     files: ['**/*.js'],
     extends: [tseslint.configs.disableTypeChecked],
   },
+  // Service worker push-уведомлений (web_push): обычный скрипт с глобалами SW и `firebase` из
+  // compat-скриптов (importScripts). Базовые правила — чтобы no-undef ловил опечатки.
+  {
+    files: ['public/firebase-messaging-sw.js'],
+    extends: [js.configs.recommended],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'script',
+      globals: { ...globals.serviceworker, firebase: 'readonly' },
+    },
+  },
   // Временные API timestamp форматируются только через src/utils/time.ts. Оба запрета —
   // toLocaleString-семейство и Intl.DateTimeFormat (с `new` и без) — живут в ОДНОМ объекте
   // rules['no-restricted-syntax']: во flat config два разных объекта конфигурации, матчащие

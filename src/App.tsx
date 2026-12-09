@@ -72,6 +72,8 @@ import { KnowledgePage } from './resources/knowledge/KnowledgePage';
 import { PlatformSettingsPage } from './resources/platformSettings';
 import { NotificationsPage } from './notifications/NotificationsPage';
 import { NOTIFICATIONS_PATH } from './notifications/model';
+import { PushOpenPage } from './push/PushOpenPage';
+import { PUSH_OPEN_ROUTE } from './push/model';
 import { OAUTH_LOGIN_ENABLED } from './config';
 import { queryClient } from './queryClient';
 import { RequireAccess } from './components/RequireAccess';
@@ -267,6 +269,9 @@ export const App = () => (
             {/* «Уведомления» (checklist_notifications) — личная лента пользователя, без
                 RequireAccess: адресат — он сам, права раздела не нужны. */}
             <Route path={NOTIFICATIONS_PATH} element={<NotificationsPage />} />
+            {/* Открытие уведомления по нажатию на push (web_push) — тоже личное, без
+                RequireAccess: экран выбирается по правам внутри (notifications/navigation.ts). */}
+            <Route path={PUSH_OPEN_ROUTE} element={<PushOpenPage />} />
           </CustomRoutes>
         </>
       )}

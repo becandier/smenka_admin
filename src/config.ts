@@ -26,6 +26,19 @@ export const YANDEX_MAPS_SCRIPT_URL = yandexMapsApiKey
   ? `https://api-maps.yandex.ru/2.1/?apikey=${encodeURIComponent(yandexMapsApiKey)}&lang=ru_RU`
   : null;
 
+// Web-приложение Firebase (проект smenka-6995a) для push-уведомлений (web_push/admin.md §1).
+// Публичные идентификаторы, не секреты: тот же web-конфиг, что у мобилки
+// (smenka_mobile/lib/firebase_options.dart, блок web). Проект один на все окружения, поэтому
+// VITE-переменной нет. Копия — в public/firebase-messaging-sw.js (SW не собирается Vite),
+// совпадение проверяет src/push/serviceWorker.test.ts. VAPID-ключа здесь нет: он приходит с
+// бэка (GET /push/config → web_vapid_key).
+export const FIREBASE_WEB_CONFIG = {
+  apiKey: 'AIzaSyATt0I_8kfVZx7zxbWdVzV7zqLK3hgLrIA',
+  appId: '1:907574232167:web:790c750ddad2e5fd8c40c2',
+  messagingSenderId: '907574232167',
+  projectId: 'smenka-6995a',
+} as const;
+
 const ACCESS_KEY = 'smenka_admin_access_token';
 const REFRESH_KEY = 'smenka_admin_refresh_token';
 const ORG_KEY = 'smenka_admin_current_org';
@@ -37,6 +50,11 @@ export const setTokens = (access: string, refresh: string): void => {
   localStorage.setItem(ACCESS_KEY, access);
   localStorage.setItem(REFRESH_KEY, refresh);
 };
+
+// Сессия умерла (401 после неудачного тихого refresh): access стираем — checkAuth отправит на
+// вход, — а refresh оставляем до logout: он передаёт его с push_token в POST /auth/logout, и бэк
+// находит пользователя даже по отозванному refresh-токену и удаляет устройство этого браузера.
+export const clearAccessToken = (): void => localStorage.removeItem(ACCESS_KEY);
 
 export const clearTokens = (): void => {
   localStorage.removeItem(ACCESS_KEY);
@@ -62,6 +80,24 @@ export const getCurrentOrg = (): CurrentOrg | null => {
 };
 
 export const getCurrentOrgId = (): string | null => getCurrentOrg()?.id ?? null;
+
+// Вход начинает сессию без выбранной организации (authProvider.login). OrgProvider держит выбор
+// ещё и в React-состоянии: он живёт выше <Admin> и переживает выход и вход в той же вкладке, а
+// выход стирает только хранилище — без сброса B получил бы организацию A и 403 на её запросы.
+// На выходе состояние не сбрасывается: OrgSwitcher, пока права A ещё в кэше, выбрал бы её снова.
+const currentOrgResetListeners = new Set<() => void>();
+
+export const subscribeCurrentOrgReset = (listener: () => void): (() => void) => {
+  currentOrgResetListeners.add(listener);
+  return () => {
+    currentOrgResetListeners.delete(listener);
+  };
+};
+
+export const resetCurrentOrg = (): void => {
+  localStorage.removeItem(ORG_KEY);
+  currentOrgResetListeners.forEach((listener) => listener());
+};
 
 export const setCurrentOrg = (org: CurrentOrg | null): void => {
   if (org && org.id) localStorage.setItem(ORG_KEY, JSON.stringify(org));
