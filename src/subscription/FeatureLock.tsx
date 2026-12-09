@@ -12,25 +12,38 @@ import {
   Typography,
 } from '@mui/material';
 import LockIcon from '@mui/icons-material/Lock';
+import type { PlanFeatures } from './SubscriptionContext';
+import { featureAvailabilityTitle } from './planOffers';
+import { usePlans } from './usePlans';
 
-// Диалог «Доступно на тарифе Премиум» (admin.md, «Гейтинг функций тарифа»): апсейл, а не
-// сухая ошибка — со ссылкой на экран «Тариф». featureLabel — что именно недоступно
-// («Штрафы», «Импорт теста из JSON»), подставляется в текст.
+// Заголовок замка из витрины GET /plans (tariff_start/admin.md п.3): «Доступно на тарифах
+// Стандарт и Премиум» — какие тарифы открывают фичу, решают данные, а не код. Хук вызывается
+// только у запертых кнопок (см. LockedFeatureButton), у открытых витрина не запрашивается.
+const useLockTitle = (feature: keyof PlanFeatures): string => {
+  const { plans } = usePlans();
+  return featureAvailabilityTitle(plans, feature);
+};
+
+// Диалог замка (admin.md, «Гейтинг функций тарифа»): апсейл, а не сухая ошибка — со ссылкой
+// на экран «Тариф». title — на каких тарифах фича есть (useLockTitle), featureLabel — что
+// именно недоступно («Штрафы», «Импорт теста из JSON»).
 export const FeatureLockDialog = ({
   open,
+  title,
   featureLabel,
   onClose,
 }: {
   open: boolean;
+  title: string;
   featureLabel: string;
   onClose: () => void;
 }) => (
   <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
-    <DialogTitle>Доступно на тарифе Премиум</DialogTitle>
+    <DialogTitle>{title}</DialogTitle>
     <DialogContent>
       <Typography>
-        {featureLabel} входит в тариф «Премиум». На вашем текущем тарифе эта функция недоступна —
-        перейдите на «Тариф», чтобы сравнить тарифы и узнать, как оплатить.
+        Функция «{featureLabel}» недоступна на вашем текущем тарифе — перейдите на «Тариф», чтобы
+        сравнить тарифы и узнать, как оплатить.
       </Typography>
     </DialogContent>
     <DialogActions>
@@ -63,20 +76,42 @@ export const FeatureLockDialog = ({
 // пропом не даёт ошибки типов (ButtonProps допускает оба), но рисует ДВЕ иконки: дефолтную
 // (через нетронутый `icon`) и нашу (через `startIcon`, спредящийся в `...rest`). Для обычных
 // MUI-кнопок и своих компонентов (RestoreButton) — по умолчанию startIcon, как раньше.
+//
+// feature — ключ фичи тарифа: по нему из витрины строится текст «Доступно на тарифах …».
 export const FeatureLockButton = ({
   locked,
+  feature,
   featureLabel,
   raIcon = false,
   children,
 }: {
   locked: boolean;
+  feature: keyof PlanFeatures;
   featureLabel: string;
   raIcon?: boolean;
   children: ReactElement;
+}) =>
+  locked ? (
+    <LockedFeatureButton feature={feature} featureLabel={featureLabel} raIcon={raIcon}>
+      {children}
+    </LockedFeatureButton>
+  ) : (
+    children
+  );
+
+const LockedFeatureButton = ({
+  feature,
+  featureLabel,
+  raIcon,
+  children,
+}: {
+  feature: keyof PlanFeatures;
+  featureLabel: string;
+  raIcon: boolean;
+  children: ReactElement;
 }) => {
   const [dialogOpen, setDialogOpen] = useState(false);
-
-  if (!locked) return children;
+  const title = useLockTitle(feature);
 
   const handleWrapperClick = (e: MouseEvent<HTMLSpanElement>): void => {
     e.preventDefault();
@@ -86,7 +121,7 @@ export const FeatureLockButton = ({
 
   return (
     <>
-      <Tooltip title="Доступно на тарифе Премиум">
+      <Tooltip title={title}>
         {/* span-обёртка — стандартный приём MUI Tooltip/клика поверх disabled-кнопки:
             у disabled-элемента события мыши не всплывают, слушатель вешаем на обёртку. */}
         <span onClick={handleWrapperClick} style={{ display: 'inline-flex' }}>
@@ -95,6 +130,7 @@ export const FeatureLockButton = ({
       </Tooltip>
       <FeatureLockDialog
         open={dialogOpen}
+        title={title}
         featureLabel={featureLabel}
         onClose={() => setDialogOpen(false)}
       />
@@ -108,22 +144,30 @@ export const FeatureLockButton = ({
 // span-обёрткой, что и в FeatureLockButton (disabled-элемент не диспатчит клик).
 export const LockedIconButton = ({
   ariaLabel,
+  feature,
   featureLabel,
 }: {
   ariaLabel: string;
+  feature: keyof PlanFeatures;
   featureLabel: string;
 }) => {
   const [open, setOpen] = useState(false);
+  const title = useLockTitle(feature);
   return (
     <>
-      <Tooltip title="Доступно на тарифе Премиум">
+      <Tooltip title={title}>
         <span onClick={() => setOpen(true)} style={{ display: 'inline-flex' }}>
           <IconButton size="small" aria-label={ariaLabel} disabled>
             <LockIcon fontSize="small" />
           </IconButton>
         </span>
       </Tooltip>
-      <FeatureLockDialog open={open} featureLabel={featureLabel} onClose={() => setOpen(false)} />
+      <FeatureLockDialog
+        open={open}
+        title={title}
+        featureLabel={featureLabel}
+        onClose={() => setOpen(false)}
+      />
     </>
   );
 };
@@ -131,21 +175,31 @@ export const LockedIconButton = ({
 // Полноэкранная заглушка для маршрутов, целиком закрытых тарифом (admin.md, «Раздел
 // «Штрафы» … на экране вместо таблицы — заглушка»): например, прямой переход на
 // /penalty-templates/create без фичи fines. Со ссылкой на «Тариф», без «заглушек вида
-// «скоро»» — текст сразу объясняет, чего не хватает и что делать.
-export const PremiumRequiredScreen = ({ featureLabel }: { featureLabel: string }) => (
-  <Box sx={{ p: 3, textAlign: 'center' }}>
-    <LockIcon sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }} />
-    <Typography variant="h6" gutterBottom>
-      {featureLabel} доступны на тарифе Премиум
-    </Typography>
-    <Typography color="text.secondary" sx={{ mb: 2 }}>
-      На вашем текущем тарифе эта функция недоступна.
-    </Typography>
-    <Button component={RouterLink} to="/tariff" variant="contained">
-      Открыть «Тариф»
-    </Button>
-  </Box>
-);
+// «скоро»» — текст сразу объясняет, чего не хватает и что делать. Какие тарифы открывают
+// фичу — из витрины (useLockTitle), а не «Премиум» в коде.
+export const PlanRequiredScreen = ({
+  feature,
+  featureLabel,
+}: {
+  feature: keyof PlanFeatures;
+  featureLabel: string;
+}) => {
+  const title = useLockTitle(feature);
+  return (
+    <Box sx={{ p: 3, textAlign: 'center' }}>
+      <LockIcon sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }} />
+      <Typography variant="h6" gutterBottom>
+        {title}
+      </Typography>
+      <Typography color="text.secondary" sx={{ mb: 2 }}>
+        Функция «{featureLabel}» недоступна на вашем текущем тарифе.
+      </Typography>
+      <Button component={RouterLink} to="/tariff" variant="contained">
+        Открыть «Тариф»
+      </Button>
+    </Box>
+  );
+};
 
 // Дизейблит кнопку и подставляет иконку замка вместо исходной (startIcon — обычные MUI/
 // собственные кнопки; icon — react-admin'овские, см. комментарий у FeatureLockButton), не

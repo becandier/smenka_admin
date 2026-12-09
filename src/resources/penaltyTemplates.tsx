@@ -24,7 +24,7 @@ import { formatMoneyMinor, parseRublesToMinor } from '../utils/format';
 import { useSectionReadOnly } from '../utils/useOrgAccess';
 import { NoAccess } from '../components/NoAccess';
 import { RestoreButton } from '../components/RestoreButton';
-import { FeatureLockButton, PremiumRequiredScreen } from '../subscription/FeatureLock';
+import { FeatureLockButton, PlanRequiredScreen } from '../subscription/FeatureLock';
 import { TariffAwareToolbar } from '../subscription/TariffAwareToolbar';
 import { useHasFeature } from '../subscription/SubscriptionContext';
 import { OrganizationTimeText } from '../components/TimeText';
@@ -87,7 +87,7 @@ const PenaltyTemplateRowActions = ({ record }: { record: RaRecord }) => {
 
   if (record.is_deleted) {
     return (
-      <FeatureLockButton locked={!hasFines} featureLabel="Штрафы">
+      <FeatureLockButton locked={!hasFines} feature="fines" featureLabel="Штрафы">
         <RestoreButton onRestore={handleRestore} />
       </FeatureLockButton>
     );
@@ -109,7 +109,7 @@ const PenaltyTemplateListActions = () => {
   return (
     <TopToolbar>
       {!isReadOnly && (
-        <FeatureLockButton locked={!hasFines} featureLabel="Штрафы" raIcon>
+        <FeatureLockButton locked={!hasFines} feature="fines" featureLabel="Штрафы" raIcon>
           <CreateButton label="Добавить шаблон" />
         </FeatureLockButton>
       )}
@@ -168,7 +168,7 @@ const TemplateForm = ({ toolbar }: { toolbar?: ReactElement }) => (
 );
 
 // Create — гейтится на уровне всего маршрута: без feature.fines показываем заглушку
-// «доступно на Премиуме» вместо формы (admin.md, «Раздел «Штрафы» … на экране вместо
+// «доступно на тарифах …» вместо формы (admin.md, «Раздел «Штрафы» … на экране вместо
 // таблицы — заглушка»), а не задизейбленную кнопку Save внутри пустой формы.
 export const PenaltyTemplateCreate = () => {
   const isReadOnly = useSectionReadOnly('penalties');
@@ -176,7 +176,7 @@ export const PenaltyTemplateCreate = () => {
   if (isReadOnly) {
     return <NoAccess text="Организация в режиме только для чтения — создание недоступно." />;
   }
-  if (!hasFines) return <PremiumRequiredScreen featureLabel="Штрафы" />;
+  if (!hasFines) return <PlanRequiredScreen feature="fines" featureLabel="Штрафы" />;
   return (
     <Create redirect="list">
       <TemplateForm />

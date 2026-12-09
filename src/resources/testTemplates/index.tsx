@@ -73,7 +73,7 @@ const testTemplateFilters = [
 // Тулбар списка: «Импорт из JSON» рядом со стандартной кнопкой «Создать» (admin.md,
 // «Кнопка «Импорт из JSON» (в тулбаре создания)»). Гейтинг: read-only прячет весь тулбар
 // (создание — не из исключений read-only), test_import=false — «Импорт из JSON» под
-// замком с диалогом «Доступно на Премиуме» (ручное создание теста работает как обычно —
+// замком с диалогом «Доступно на тарифе …» (ручное создание теста работает как обычно —
 // «Создать тест» замком не накрывается, admin.md «Гейтинг функций тарифа»).
 const TestTemplateListActions = () => {
   const [importOpen, setImportOpen] = useState(false);
@@ -84,7 +84,11 @@ const TestTemplateListActions = () => {
     <TopToolbar>
       {!isReadOnly && (
         <>
-          <FeatureLockButton locked={!hasImport} featureLabel="Импорт теста из JSON">
+          <FeatureLockButton
+            locked={!hasImport}
+            feature="test_import"
+            featureLabel="Импорт теста из JSON"
+          >
             <Button size="small" startIcon={<UploadFileIcon />} onClick={() => setImportOpen(true)}>
               Импорт из JSON
             </Button>
@@ -115,7 +119,11 @@ const TestTemplateEmpty = () => {
       </Typography>
       {!isReadOnly && (
         <Stack direction="row" spacing={2} justifyContent="center">
-          <FeatureLockButton locked={!hasImport} featureLabel="Импорт теста из JSON">
+          <FeatureLockButton
+            locked={!hasImport}
+            feature="test_import"
+            featureLabel="Импорт теста из JSON"
+          >
             <Button
               variant="outlined"
               startIcon={<UploadFileIcon />}

@@ -8,7 +8,7 @@ import { useSectionReadOnly } from '../utils/useOrgAccess';
 // тарифа» + «Read-only режим»): порядок проверок — сначала read-only (весь тулбар
 // скрывается, включая переданные через children кнопки вроде DeleteButton — в read-only
 // нет ни сохранения, ни удаления), затем, если передан `feature`, доступность конкретной
-// платной функции (Save дизейблится замком, клик — диалог «Доступно на Премиуме»).
+// платной функции (Save дизейблится замком, клик — диалог «Доступно на тарифах …» из витрины).
 // Без `feature` — обычный тулбар, только с read-only-гейтингом. `section` (access_profiles) —
 // тулбар скрывается и без права «управление» на раздел (форма открыта на просмотр).
 export const TariffAwareToolbar = ({
@@ -36,7 +36,12 @@ export const TariffAwareToolbar = ({
   if (feature && !hasFeature) {
     return (
       <Toolbar>
-        <FeatureLockButton locked featureLabel={featureLabel ?? 'Эта функция'} raIcon>
+        <FeatureLockButton
+          locked
+          feature={feature}
+          featureLabel={featureLabel ?? 'Сохранение'}
+          raIcon
+        >
           <SaveButton />
         </FeatureLockButton>
       </Toolbar>
