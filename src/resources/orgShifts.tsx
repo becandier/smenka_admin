@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import {
-  List,
+  ListBase,
+  ListView,
+  Loading,
   TextField,
   EmailField,
   FunctionField,
@@ -85,6 +87,9 @@ import { AdjustmentFormDialog } from './adjustments';
 import { GeoFallbackChip, ShiftGeoFallbackSection } from './shiftGeoFallback';
 import { wideDatagridScrollSx } from '../theme';
 import { ColumnsDatagrid, TableColumns, TableColumnsButton } from '../tableColumns/TableColumns';
+import { unavailableColumn } from '../tableColumns/fields';
+import { ShiftPenaltiesRow, ShiftPenaltiesValue } from './shiftPenalties';
+import { useShowShiftPenalties } from './shiftPenaltiesSummary';
 
 const statusChoices = [
   { id: 'active', name: 'Активна' },
@@ -269,7 +274,7 @@ const RestoreRowAction = ({ shift }: { shift: RaRecord }) => {
 // empty-state и для отфильтрованного результата (фильтр по сотруднику без смен).
 // Столбцы журнала смен (table_column_settings): key — идентификатор столбца в раскладке,
 // без key — служебный столбец (всегда в конце).
-const shiftFields = [
+const shiftFields = (showPenalties: boolean) => [
   <FunctionField key="employee" label="Сотрудник" render={nameField} sortable={false} />,
   <EmailField key="email" source="user_email" label="Email" emptyText="—" sortable={false} />,
   <FunctionField key="role" label="Роль" render={roleField} />,
@@ -307,6 +312,20 @@ const shiftFields = [
   <FunctionField key="schedule" label="График" render={scheduleField} sortable={false} />,
   <FunctionField key="late" label="Опоздание" render={lateField} sortable={false} />,
   <FunctionField key="overtime" label="Переработка" render={overtimeField} sortable={false} />,
+  // shift_penalties_column: сумма штрафов смены со ссылкой на отфильтрованные «Штрафы». Когда
+  // штрафы не показываем (см. showShiftPenalties) — unavailableColumn: ни в таблице, ни в меню,
+  // но место в раскладке хранит. Сохранённые раньше наборы получают столбец включённым сразу
+  // за «Переработкой» (правило 3 раскладки).
+  showPenalties ? (
+    <FunctionField
+      key="penalties"
+      label="Штрафы"
+      render={(r: RaRecord) => <ShiftPenaltiesValue record={r} />}
+      sortable={false}
+    />
+  ) : (
+    unavailableColumn('penalties')
+  ),
   <FunctionField
     label=""
     render={(r: RaRecord) => <RestoreRowAction shift={r} />}
@@ -368,25 +387,40 @@ const OrgShiftListActions = () => {
   );
 };
 
+// Набор столбцов зависит от смен на странице (столбец «Штрафы»), поэтому TableColumns —
+// внутри ListContext, но выше ListView: «Столбцы» в тулбаре работают и при пустом списке.
+const OrgShiftColumns = ({ children }: { children: ReactNode }) => {
+  const { data } = useListContext();
+  const showPenalties = useShowShiftPenalties(data ?? []);
+  return (
+    <TableColumns tableId="org-shifts" fields={shiftFields(showPenalties)}>
+      {children}
+    </TableColumns>
+  );
+};
+
 // Список орг-смен: серверная пагинация, колонки сотрудника из ShiftResponse,
 // строка кликабельна → деталь чужой смены (Show). Сортировка только по датам.
 // empty={false} — отключаем встроенную empty-страницу, рендерим свою в любом случае.
+// ListBase + ListView — это <List> в разборе (ради OrgShiftColumns между ними): authLoading
+// и offline={false} — те же, что <List> 5.14 передаёт в ListBase.
 export const OrgShiftList = () => {
   const timeZone = useOrgTimezone();
   return (
-    <TableColumns tableId="org-shifts" fields={shiftFields}>
-      <List
-        filters={shiftFilters}
-        filter={{ __organization_timezone: timeZone }}
-        sort={{ field: 'started_at', order: 'DESC' }}
-        exporter={false}
-        empty={false}
-        actions={<OrgShiftListActions />}
-      >
-        <DateRangeAlert />
-        <OrgShiftDatagrid />
-      </List>
-    </TableColumns>
+    <ListBase
+      filter={{ __organization_timezone: timeZone }}
+      sort={{ field: 'started_at', order: 'DESC' }}
+      exporter={false}
+      authLoading={<Loading />}
+      offline={false}
+    >
+      <OrgShiftColumns>
+        <ListView filters={shiftFilters} empty={false} actions={<OrgShiftListActions />}>
+          <DateRangeAlert />
+          <OrgShiftDatagrid />
+        </ListView>
+      </OrgShiftColumns>
+    </ListBase>
   );
 };
 
@@ -411,6 +445,7 @@ const ShiftHeader = () => {
         <OrganizationTimeText value={record.finished_at} timeZone={record.organization_timezone} />
       </InfoRow>
       <InfoRow label="Отработано">{formatDuration(record.worked_seconds)}</InfoRow>
+      <ShiftPenaltiesRow />
       <ShiftManualActionsBar />
     </Stack>
   );

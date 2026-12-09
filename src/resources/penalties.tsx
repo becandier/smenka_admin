@@ -3,16 +3,21 @@ import {
   BooleanInput,
   DateInput,
   FilterButton,
+  FilterContext,
   FunctionField,
   List,
   TextField as RaTextField,
+  TextInput,
   TopToolbar,
   useDataProvider,
   useGetList,
+  useGetOne,
+  useListContext,
   useNotify,
   useRecordContext,
   useRefresh,
   type RaRecord,
+  type TextInputProps,
 } from 'react-admin';
 import {
   Alert,
@@ -836,9 +841,34 @@ const penaltyFields = [
   />,
 ];
 
+// Фильтр «Смена» (shift_penalties_column): задаётся только ссылкой «Штрафы» из журнала смен —
+// UUID смены руками не вводят, поэтому в меню «Фильтр» его нет (PenaltyListActions). Поле
+// видно, пока значение задано (FilterForm показывает непустые фильтры), и снимается штатной
+// кнопкой фильтра. Показывает сотрудника и начало смены; без доступа к журналу смен (или если
+// смена не загрузилась) — «Выбранная смена». readOnly через InputProps: проп readOnly у
+// TextInput делает поле disabled (серым).
+const ShiftFilterInput = (props: Omit<TextInputProps, 'format'>) => {
+  const { filterValues } = useListContext();
+  const { can } = useOrgAccess();
+  const organizationTimezone = useOrgTimezone();
+  const shiftId = typeof filterValues.shift_id === 'string' ? filterValues.shift_id : '';
+  const enabled = shiftId !== '' && can('shifts', 'view');
+  const { data: shift, isPending } = useGetOne('org-shifts', { id: shiftId }, { enabled });
+  const shiftText = shift
+    ? `${formatMemberNameFlat(shift)} · ${formatDateTime(
+        shift.started_at,
+        resolveOrganizationTime(shift.organization_timezone, organizationTimezone),
+      )}`
+    : enabled && isPending
+      ? 'Загрузка…'
+      : 'Выбранная смена';
+  return <TextInput {...props} format={() => shiftText} InputProps={{ readOnly: true }} />;
+};
+
 // Источники фильтров — ровно параметры GET .../penalties (dataProvider.getList, filterKeys).
 const penaltyFilters = [
   <MemberSelectFilter key="member_id" source="member_id" label="Сотрудник" idField="id" alwaysOn />,
+  <ShiftFilterInput key="shift_id" source="shift_id" label="Смена" />,
   <DateInput key="date_from" source="date_from" label="С даты" />,
   <DateInput key="date_to" source="date_to" label="По дату" />,
   <BooleanInput
@@ -848,6 +878,9 @@ const penaltyFilters = [
     alwaysOn
   />,
 ];
+
+// Меню «Фильтр» — без «Смены» (см. ShiftFilterInput).
+const penaltyMenuFilters = penaltyFilters.filter((filter) => filter.key !== 'shift_id');
 
 const PenaltiesEmpty = () => (
   <Box sx={{ textAlign: 'center', m: 6, color: 'text.secondary' }}>
@@ -864,7 +897,9 @@ export const PenaltyListActions = () => {
   const [open, setOpen] = useState(false);
   return (
     <TopToolbar>
-      <FilterButton />
+      <FilterContext.Provider value={penaltyMenuFilters}>
+        <FilterButton />
+      </FilterContext.Provider>
       {!isReadOnly && (
         <FeatureLockButton locked={!hasFines} featureLabel="Штрафы">
           <Button startIcon={<AddIcon />} onClick={() => setOpen(true)}>

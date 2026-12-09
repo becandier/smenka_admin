@@ -5,12 +5,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DataProvider } from 'react-admin';
 
-const access = vi.hoisted(() => ({ readOnly: false, hasFines: true }));
+const access = vi.hoisted(() => ({ readOnly: false, hasFines: true, canShifts: true }));
 const fetchMock = vi.hoisted(() => vi.fn());
 
 vi.mock('../utils/useOrgAccess', () => ({
   useSectionReadOnly: () => access.readOnly,
-  useOrgAccess: () => ({ can: () => true }),
+  useOrgAccess: () => ({
+    can: (section: string) => section !== 'shifts' || access.canShifts,
+  }),
 }));
 vi.mock('../subscription/SubscriptionContext', () => ({
   useHasFeature: () => access.hasFines,
@@ -74,6 +76,7 @@ silenceServerLayoutEffectWarnings();
 beforeEach(() => {
   access.readOnly = false;
   access.hasFines = true;
+  access.canShifts = true;
   fetchMock.mockReset();
 });
 
@@ -198,6 +201,71 @@ describe('PenaltyList: фильтры', () => {
       date_to: '2026-12-09T20:59:59.999Z',
       include_deleted: 'true',
     });
+  });
+});
+
+describe('PenaltyList: фильтр по смене (ссылка из журнала смен)', () => {
+  const shiftUrl = `/penalties?${new URLSearchParams({
+    filter: JSON.stringify({ shift_id: 's1' }),
+  }).toString()}`;
+  const shiftRecord = {
+    id: 's1',
+    user_name: 'Иван Петров',
+    display_name: null,
+    started_at: '2026-12-08T06:00:00Z',
+    organization_timezone: 'Europe/Moscow',
+  };
+
+  it('shift_id из URL применяется и уходит в GET .../penalties', async () => {
+    const { queryClient } = render(shiftUrl);
+    const [query] = queryClient.getQueryCache().findAll({ queryKey: ['penalties', 'getList'] });
+    const params = query.queryKey[2] as Parameters<DataProvider['getList']>[1];
+    expect(params.filter).toEqual({ shift_id: 's1', __organization_timezone: 'Europe/Moscow' });
+
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ data: { items: [], total: 0 }, error: null })),
+    );
+    await dataProvider.getList('penalties', params);
+    const [path] = fetchMock.mock.calls[0] as [string];
+    expect(Object.fromEntries(new URLSearchParams(path.split('?')[1]))).toEqual({
+      limit: '10',
+      offset: '0',
+      shift_id: 's1',
+    });
+  });
+
+  // Обёртка фильтра в FilterForm: от data-source="shift_id" до следующего фильтра.
+  const shiftField = (html: string): string => {
+    const start = html.indexOf('data-source="shift_id"');
+    if (start < 0) return '';
+    const next = html.indexOf('data-source=', start + 1);
+    return html.slice(start, next < 0 ? undefined : next);
+  };
+  const shiftInput = (html: string): string =>
+    /<input[^>]*name="shift_id"[^>]*>/.exec(html)?.[0] ?? '';
+
+  it('видно поле «Смена» с сотрудником и началом смены, со штатной кнопкой снятия', () => {
+    const { html } = renderListPage('penalties', <PenaltyList />, ROWS, shiftUrl, (client) =>
+      client.setQueryDefaults(['org-shifts', 'getOne'], { initialData: shiftRecord }),
+    );
+    const field = shiftField(html);
+    expect(text(field)).toContain('Смена');
+    expect(field).toContain('hide-filter');
+    const input = shiftInput(field);
+    expect(input).toContain('readonly=""');
+    expect(input).not.toContain('disabled');
+    expect(input).toContain('value="Иван Петров · 08.12.2026, 09:00"');
+  });
+
+  it('пока смена грузится — «Загрузка…»; без доступа к журналу смен — «Выбранная смена»', () => {
+    // Без данных getOne запрос в рендере в строку остаётся в ожидании.
+    expect(shiftInput(render(shiftUrl).html)).toContain('value="Загрузка…"');
+    access.canShifts = false;
+    expect(shiftInput(render(shiftUrl).html)).toContain('value="Выбранная смена"');
+  });
+
+  it('без фильтра по смене поля «Смена» нет', () => {
+    expect(render().html).not.toContain('name="shift_id"');
   });
 });
 

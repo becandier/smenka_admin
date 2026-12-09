@@ -15,12 +15,15 @@ export const renderListPage = (
   page: ReactElement,
   rows: unknown[],
   url = `/${resource}`,
+  // Доп. данные в кэш до рендера (например, getOne связанной записи).
+  seed?: (queryClient: QueryClient) => void,
 ): { html: string; queryClient: QueryClient } => {
   const queryClient = new QueryClient();
   queryClient.setQueryDefaults(['auth', 'checkAuth'], { initialData: true });
   queryClient.setQueryDefaults([resource, 'getList'], {
     initialData: { data: rows, total: rows.length },
   });
+  seed?.(queryClient);
   const html = renderToStaticMarkup(
     <MemoryRouter initialEntries={[url]}>
       <AdminContext
