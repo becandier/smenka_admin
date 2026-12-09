@@ -1,14 +1,16 @@
 import { useDataProvider } from 'react-admin';
 import { Alert, Box, Card, CardContent, Grid, Skeleton, Typography } from '@mui/material';
-import { formatMoneyMinor, planCodeLabel } from '../../utils/format';
+import { formatMoneyMinor, planCountsLabel } from '../../utils/format';
 import { useAsync } from '../../utils/useAsync';
 import type { SubscriptionsSummary } from '../../subscription/SubscriptionContext';
+import { usePlans } from '../../subscription/usePlans';
 
 // Сводка над списком (admin.md, «Сводка над списком»): плитки по статусу, разбивка по
 // тарифам и MRR — «супер-админ первым делом видит, у кого горит», данные из
 // GET /admin/subscriptions/summary (backend.md п.8), ничего не хардкодится.
 export const SummaryTiles = () => {
   const dataProvider = useDataProvider();
+  const { plans } = usePlans();
   // useAsync — общий одноразовый загрузчик с гашением гонки (utils/useAsync), тот же, что
   // в LoginPage/platformSettings/orgShifts; здесь достаточно булева признака ошибки.
   const { data: summary, error } = useAsync<SubscriptionsSummary>(
@@ -52,11 +54,7 @@ export const SummaryTiles = () => {
               <Typography variant="body2" color="text.secondary">
                 По тарифам
               </Typography>
-              <Typography variant="body1">
-                {Object.entries(summary.by_plan)
-                  .map(([code, count]) => `${planCodeLabel(code)}: ${count}`)
-                  .join(' · ') || '—'}
-              </Typography>
+              <Typography variant="body1">{planCountsLabel(summary.by_plan, plans)}</Typography>
             </CardContent>
           </Card>
         </Grid>

@@ -528,12 +528,39 @@ export const SUBSCRIPTION_MANUAL_STATUS_CHOICES = ['trialing', 'active', 'cancel
 // недоступен в конкретном месте экрана; там, где план приходит с бэка целиком — используем
 // его собственное поле name, а не эту карту.
 export const PLAN_CODE_LABELS: Record<string, string> = {
+  start: 'Старт',
   standard: 'Стандарт',
   premium: 'Премиум',
 };
 
 export const planCodeLabel = (code: string | null | undefined): string =>
   (code && PLAN_CODE_LABELS[code]) || code || '—';
+
+// Название тарифа по коду: сначала из витрины GET /plans (usePlans), карта выше — только
+// фолбэк, пока витрина не загрузилась или тариф уже неактивен (tariff_start/admin.md п.1).
+export const planNameOf = (
+  code: string | null | undefined,
+  plans: readonly { code: string; name: string }[],
+): string => (code && plans.find((p) => p.code === code)?.name) || planCodeLabel(code);
+
+// Разбивка «По тарифам» сводки подписок (GET /admin/subscriptions/summary, by_plan):
+// «Старт: 1 · Стандарт: 2 · Премиум: 3» — названия из витрины, порядок как в витрине
+// (sort_order), коды, которых в витрине нет (неактивный тариф), — в конце.
+export const planCountsLabel = (
+  byPlan: Record<string, number>,
+  plans: readonly { code: string; name: string }[],
+): string => {
+  const rank = (code: string): number => {
+    const i = plans.findIndex((p) => p.code === code);
+    return i === -1 ? plans.length : i;
+  };
+  return (
+    Object.entries(byPlan)
+      .sort(([a], [b]) => rank(a) - rank(b))
+      .map(([code, count]) => `${planNameOf(code, plans)}: ${count}`)
+      .join(' · ') || '—'
+  );
+};
 
 // Русское склонение «N день/дня/дней» — «осталось N дней» (admin.md, экран «Тариф» и реестр).
 export const pluralizeDays = (n: number): string => {
@@ -628,6 +655,30 @@ export const PAYMENT_STATUS_CHOICES = Object.entries(PAYMENT_STATUS_LABELS).map(
   id,
   name,
 }));
+
+// Оплата получена, но сервер её не применил: status=succeeded при пустом applied_at
+// (устаревшая ссылка, сменились тариф или период, организация удалена — backend
+// apply_payment). Состояние конечное: super_admin видит строку в реестре «Платежи» и решает
+// вручную (возврат), автоматически она уже не применится.
+export const isPaymentNotApplied = (payment: {
+  status: string;
+  applied_at?: string | null;
+}): boolean =>
+  payment.status === 'succeeded' &&
+  (payment.applied_at === null || payment.applied_at === undefined);
+
+// Статус платежа для истории организации: неприменённая оплата — «Не применён» (warning), а не
+// зелёное «Оплачен», иначе владелец думает, что подписка уже продлена.
+export const paymentStatusView = (payment: {
+  status: string;
+  applied_at?: string | null;
+}): { label: string; color: 'info' | 'success' | 'warning' | 'error' | 'default' } =>
+  isPaymentNotApplied(payment)
+    ? { label: 'Не применён', color: 'warning' }
+    : {
+        label: paymentStatusLabel(payment.status),
+        color: PAYMENT_STATUS_COLOR[payment.status] ?? 'default',
+      };
 
 // «Назначение» платежа для истории/реестра (admin.md, «История платежей»): «Премиум, 6 мес»
 // для продления, «Апгрейд до Премиума» для доплаты — months у апгрейда означает число

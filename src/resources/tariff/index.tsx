@@ -22,7 +22,10 @@ import { SUPPORT_CONTACT } from '../../config';
 import { useCurrentOrg } from '../../orgContext';
 import { useOrgAccess } from '../../utils/useOrgAccess';
 import { NoAccess } from '../../components/NoAccess';
-import type { OrgSubscription, PlanRow } from '../../subscription/SubscriptionContext';
+import type { OrgSubscription, PlanLimits, PlanRow } from '../../subscription/SubscriptionContext';
+import { usePlans } from '../../subscription/usePlans';
+import { useInvalidateOrgSubscription } from '../../subscription/subscriptionCache';
+import { tableScrollSx } from '../../theme';
 import type {
   BillingCheckoutRequest,
   BillingConfig,
@@ -35,12 +38,12 @@ import {
   formatDate,
   formatMoneyMinor,
   paymentPurposeLabel,
-  planCodeLabel,
   subscriptionStatusLabel,
   tariffErrorMessage,
   SUBSCRIPTION_STATUS_COLOR,
 } from '../../utils/format';
-import { BillingExtendCards, BillingUpgradeCard } from './BillingSection';
+import { limitReachedHint } from '../../subscription/planOffers';
+import { BillingExtendCards, BillingUpgradeCards } from './BillingSection';
 import { PaymentHistoryTable } from './PaymentHistoryTable';
 import { PaymentReturnBanner } from './PaymentReturnBanner';
 import { usePaymentReturn } from './usePaymentReturn';
@@ -48,16 +51,23 @@ import { usePaymentReturn } from './usePaymentReturn';
 // Прогресс использования лимита (сотрудники/точки, admin.md «Использование»): линейный
 // прогресс, при null-лимите — «без ограничений» без полосы; при usage>=limit — полоса
 // красная и текст-подсказка про апгрейд (мягкий энфорсмент — «нет запрета», только апсейл).
+// Подсказка называет тариф из витрины (limitReachedHint); пока витрина грузится — не показываем.
 const UsageRow = ({
   label,
   usage,
   limit,
-  limitReachedHint,
+  plans,
+  plansLoading,
+  limitKey,
+  action,
 }: {
   label: string;
   usage: number;
   limit: number | null;
-  limitReachedHint: string;
+  plans: PlanRow[];
+  plansLoading: boolean;
+  limitKey: keyof PlanLimits;
+  action: string;
 }) => {
   const unlimited = limit === null;
   const reached = !unlimited && usage >= limit;
@@ -79,23 +89,31 @@ const UsageRow = ({
           sx={{ height: 8, borderRadius: 1 }}
         />
       )}
-      {reached && (
+      {reached && !plansLoading && (
         <Typography variant="caption" color="error.main" sx={{ display: 'block', mt: 0.5 }}>
-          {limitReachedHint}
+          {limitReachedHint(plans, limitKey, usage, action)}
         </Typography>
       )}
     </Box>
   );
 };
 
-// Сравнение тарифов (admin.md «Что входит в тариф»): цены и лимиты — только из GET /plans,
-// в компоненте не хардкодятся ни разу (backend.md, «Приёмка»).
-const PlanComparisonTable = ({ plans }: { plans: PlanRow[] }) => {
-  if (plans.length === 0) return null;
+// Сравнение тарифов (admin.md «Что входит в тариф»): цены, лимиты и фичи — только из GET /plans,
+// в компоненте не хардкодятся ни разу (backend.md, «Приёмка»). Колонки — в порядке sort_order
+// (tariff_start/admin.md п.2: Старт, Стандарт, Премиум): так их уже сортирует usePlans.
+// tableScrollSx — на телефоне прокручивается таблица, а не вся страница. Пока витрина
+// грузится — спиннер; пустая или не загрузилась (usePlans: retry 1) — строка об ошибке, а не
+// пустая карточка «Что входит в тариф».
+export const PlanComparisonTable = ({ plans, loading }: { plans: PlanRow[]; loading: boolean }) => {
+  if (loading) return <CircularProgress size={24} />;
+  if (plans.length === 0) {
+    return <Typography color="text.secondary">Не удалось загрузить тарифы.</Typography>;
+  }
   const limitCell = (n: number | null): string => (n === null ? 'Без ограничений' : String(n));
   return (
-    <Box sx={{ overflowX: 'auto' }}>
-      <Table size="small">
+    <Box sx={tableScrollSx}>
+      {/* На телефоне — поуже поля ячеек, чтобы три тарифа почти помещались без прокрутки. */}
+      <Table size="small" sx={{ '& .MuiTableCell-root': { px: { xs: 1, sm: 2 } } }}>
         <TableHead>
           <TableRow>
             <TableCell>Параметр</TableCell>
@@ -203,7 +221,11 @@ export const TariffPage = () => {
   const canView = isFull;
 
   const [subscription, setSubscription] = useState<OrgSubscription | null>(null);
-  const [plans, setPlans] = useState<PlanRow[]>([]);
+  // Витрина — через общий кэш react-query (usePlans): её уже прогревают тарифные замки, с
+  // которых сюда ведёт «Открыть «Тариф»», и она не зависит от организации. Сбой витрины не
+  // ломает экран — без неё просто нет таблицы сравнения и подсказок лимитов.
+  const { plans, loading: plansLoading } = usePlans();
+  const invalidateOrgSubscription = useInvalidateOrgSubscription();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -234,11 +256,10 @@ export const TariffPage = () => {
     setSubscription(null);
     setLoading(true);
     setError(null);
-    Promise.all([dataProvider.getOrgSubscription(orgId), dataProvider.getPlans()])
-      .then(([sub, planList]: [OrgSubscription, PlanRow[]]) => {
-        if (!active) return;
-        setSubscription(sub);
-        setPlans(planList);
+    dataProvider
+      .getOrgSubscription(orgId)
+      .then((sub: OrgSubscription) => {
+        if (active) setSubscription(sub);
       })
       .catch((e: unknown) => {
         if (!active) return;
@@ -305,6 +326,9 @@ export const TariffPage = () => {
   const handlePaymentSucceeded = useCallback(
     (payment: PaymentRow) => {
       if (!orgId) return;
+      // Платёж применён — сбрасываем подписку и в общем контексте (баннер, замки фич): после
+      // апгрейда Старт → Стандарт замки штрафов снимаются сразу, без перезагрузки страницы.
+      void invalidateOrgSubscription(orgId);
       void (async () => {
         try {
           const sub = await dataProvider.getOrgSubscription(orgId);
@@ -328,10 +352,21 @@ export const TariffPage = () => {
         setHistoryRefreshToken((t) => t + 1);
       })();
     },
-    [orgId, dataProvider, notify, loadBillingOptions],
+    [orgId, dataProvider, notify, loadBillingOptions, invalidateOrgSubscription],
   );
 
-  const paymentReturn = usePaymentReturn(canPay ? orgId : null, handlePaymentSucceeded);
+  // Неприменённая оплата (succeeded без applied_at): подписка не менялась — только обновить
+  // историю, где платёж помечается «Не применён». useCallback обязателен: колбэк в deps
+  // эффекта опроса, новая функция на каждый рендер перезапускала бы опрос.
+  const handlePaymentNotApplied = useCallback(() => {
+    setHistoryRefreshToken((t) => t + 1);
+  }, []);
+
+  const paymentReturn = usePaymentReturn(
+    canPay ? orgId : null,
+    handlePaymentSucceeded,
+    handlePaymentNotApplied,
+  );
 
   // Создать платёж и увести браузер на confirmation_url (admin.md: «Никаких платёжных форм…
   // на нашей стороне» — редирект, а не встроенный виджет). checkoutBusy не сбрасывается при
@@ -473,7 +508,7 @@ export const TariffPage = () => {
                       handleCheckout({ kind: 'extend', plan_code: planCode, months })
                     }
                   />
-                  <BillingUpgradeCard
+                  <BillingUpgradeCards
                     options={billingOptions}
                     disabled={checkoutBusy || paymentReturn.blocksNewCheckout}
                     onSelect={(planCode) =>
@@ -498,13 +533,19 @@ export const TariffPage = () => {
                 label="Сотрудники"
                 usage={subscription.usage.employees ?? 0}
                 limit={subscription.limits.max_employees}
-                limitReachedHint={`Добавить нового сотрудника можно на тарифе ${planCodeLabel('premium')}`}
+                plans={plans}
+                plansLoading={plansLoading}
+                limitKey="max_employees"
+                action="Добавить нового сотрудника"
               />
               <UsageRow
                 label="Рабочие точки"
                 usage={subscription.usage.locations ?? 0}
                 limit={subscription.limits.max_locations}
-                limitReachedHint={`Добавить новую точку можно на тарифе ${planCodeLabel('premium')}`}
+                plans={plans}
+                plansLoading={plansLoading}
+                limitKey="max_locations"
+                action="Добавить новую точку"
               />
             </CardContent>
           </Card>
@@ -515,7 +556,7 @@ export const TariffPage = () => {
                 Что входит в тариф
               </Typography>
               <Divider sx={{ mb: 1.5 }} />
-              <PlanComparisonTable plans={plans} />
+              <PlanComparisonTable plans={plans} loading={plansLoading} />
             </CardContent>
           </Card>
 

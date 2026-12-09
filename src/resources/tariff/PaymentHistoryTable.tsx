@@ -17,14 +17,14 @@ import {
   Typography,
 } from '@mui/material';
 import {
-  PAYMENT_STATUS_COLOR,
   billingErrorMessage,
   formatDate,
   formatMoneyMinor,
   paymentPurposeLabel,
-  paymentStatusLabel,
+  paymentStatusView,
 } from '../../utils/format';
 import type { PaymentRow } from '../../subscription/billingTypes';
+import { tableScrollSx } from '../../theme';
 
 const PAGE_SIZE = 20;
 
@@ -86,7 +86,7 @@ export const PaymentHistoryTable = ({
         )}
         {items && items.length > 0 && (
           <>
-            <Box sx={{ overflowX: 'auto' }}>
+            <Box sx={tableScrollSx}>
               <Table size="small">
                 <TableHead>
                   <TableRow>
@@ -104,11 +104,7 @@ export const PaymentHistoryTable = ({
                       <TableCell>{paymentPurposeLabel(p)}</TableCell>
                       <TableCell align="right">{formatMoneyMinor(p.amount_minor)}</TableCell>
                       <TableCell>
-                        <Chip
-                          size="small"
-                          color={PAYMENT_STATUS_COLOR[p.status] ?? 'default'}
-                          label={paymentStatusLabel(p.status)}
-                        />
+                        <Chip size="small" {...paymentStatusView(p)} />
                       </TableCell>
                       <TableCell>
                         {p.is_test && <Chip size="small" variant="outlined" label="тест" />}

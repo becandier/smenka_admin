@@ -23,6 +23,13 @@ export const wideDatagridScrollSx: SxProps<Theme> = {
   },
 };
 
+// Блок с горизонтальной прокруткой для обычной MUI <Table> внутри карточки. Корень раскладки
+// react-admin (RaLayout) имеет minWidth: 'fit-content', поэтому одного overflowX: 'auto' мало:
+// min-content таблицы всплывает до корня, и на телефоне расползается вся страница, а не
+// прокручивается таблица. contain: inline-size отрезает ширину содержимого от предков —
+// блок берёт ширину карточки, лишнее прокручивается внутри него (tariff_start, «Тариф» на 390px).
+export const tableScrollSx: SxProps<Theme> = { overflowX: 'auto', contain: 'inline-size' };
+
 // Бренд Smenka. react-admin сам прогоняет options через MUI createTheme.
 // Канон значений — docs/tasks/rebranding/brand_contract.md.
 export const theme: RaThemeOptions = {

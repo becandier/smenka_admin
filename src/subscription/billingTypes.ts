@@ -26,11 +26,13 @@ export interface BillingExtendOption {
 }
 
 // available=false → апгрейд сейчас невозможен, `reason` объясняет почему (already_premium/
-// trialing и т.п.) — блок на экране просто не показывается (admin.md, «Блок «Перейти на
-// Премиум»»), reason клиенту не нужен для отображения, только для отладки.
+// trialing и т.п.) — карточка на экране просто не показывается (admin.md, «Блок «Перейти на
+// Премиум»»), reason клиенту не нужен для отображения, только для отладки. В элементах
+// `upgrades` (tariff_start/backend.md) to_plan_code/to_plan_name заполнены всегда.
 export interface BillingUpgradeOption {
   available: boolean;
-  reason?: 'not_applicable' | 'already_premium' | 'no_paid_period' | null;
+  // amount_limit — доплата превышает лимит одного платежа (tariff_start/backend.md).
+  reason?: 'not_applicable' | 'already_premium' | 'no_paid_period' | 'amount_limit' | null;
   from_plan_code?: string | null;
   to_plan_code?: string | null;
   to_plan_name?: string | null;
@@ -43,7 +45,13 @@ export interface BillingOptions {
   currency: string;
   current_plan_code: string;
   extend: BillingExtendOption[];
-  upgrade: BillingUpgradeOption;
+  // По элементу на каждый активный тариф дороже текущего, по возрастанию цены; пустой массив —
+  // текущий тариф самый дорогой (tariff_start/backend.md). Нет поля — старый бэкенд во время
+  // выкатки: экран берёт одиночный `upgrade` (см. upgradeOffers в planOffers.ts).
+  upgrades?: BillingUpgradeOption[];
+  // Deprecated: апгрейд до самого дорогого тарифа, оставлен бэкендом для совместимости и
+  // будет удалён отдельной задачей — поэтому необязательный.
+  upgrade?: BillingUpgradeOption;
 }
 
 // POST .../billing/checkout (backend.md п.3): months игнорируется сервером при kind=upgrade —
