@@ -19,6 +19,7 @@ import {
   PAYMENT_STATUS_CHOICES,
   PAYMENT_STATUS_COLOR,
   formatMoneyMinor,
+  isPaymentNotApplied,
   paymentPurposeLabel,
   paymentStatusLabel,
 } from '../../utils/format';
@@ -75,7 +76,9 @@ const paymentFilters = [
 // удалось применить … разбирают руками» (admin.md, «Реестр «Платежи»» — организация была
 // удалена во время оплаты или разошлась сумма, backend.md «Применение платежа»).
 const paymentRowSx = (record: RaRecord) =>
-  record.status === 'succeeded' && !record.applied_at ? { bgcolor: 'warning.light' } : {};
+  isPaymentNotApplied({ status: record.status, applied_at: record.applied_at })
+    ? { bgcolor: 'warning.light' }
+    : {};
 
 const statusChip = (record: RaRecord) => (
   <Chip

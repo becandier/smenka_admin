@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useDataProvider } from 'react-admin';
 import { useSearchParams } from 'react-router-dom';
-import { billingErrorMessage } from '../../utils/format';
+import { billingErrorMessage, isPaymentNotApplied } from '../../utils/format';
 import type { PaymentRow } from '../../subscription/billingTypes';
 
 const POLL_INTERVAL_MS = 2000;
@@ -13,7 +13,10 @@ const POLL_TIMEOUT_MS = 60000;
 //  - 'succeeded' — платёж применён, параметр убирается из URL, вызывающий код обновляет
 //                  подписку и показывает уведомление с новым сроком;
 //  - 'canceled'  — «Платёж не прошёл», предлагаем повтор;
-//  - 'timeout'   — 60с истекли, платёж всё ещё pending — не ошибка, а «обрабатывается».
+//  - 'timeout'   — 60с истекли, платёж всё ещё pending — не ошибка, а «обрабатывается»;
+//  - 'not_applied' — оплата получена (succeeded), но сервер её не применил (applied_at
+//                  пуст: устаревшая ссылка, сменились тариф или период) — предупреждение
+//                  «мы проверим и свяжемся», а не успех; подписка не менялась.
 // 'refunded' (из вебхука refund.succeeded) в этом флоу практически не встречается —
 // смысловая близость к canceled: ничего оплатить второй раз в рамках возврата не нужно.
 export type PaymentReturnPhase =
@@ -22,6 +25,7 @@ export type PaymentReturnPhase =
   | 'succeeded'
   | 'canceled'
   | 'timeout'
+  | 'not_applied'
   | 'error';
 
 export interface PaymentReturnState {
@@ -37,9 +41,24 @@ export interface PaymentReturnState {
   recheck: () => void;
 }
 
+// Исход одного опроса платежа: применённая оплата, неприменённая (succeeded без applied_at),
+// отменённая (canceled/refunded) или ещё в обработке.
+export const paymentPollOutcome = (
+  payment: Pick<PaymentRow, 'status' | 'applied_at'>,
+): 'succeeded' | 'not_applied' | 'canceled' | 'pending' => {
+  if (payment.status === 'succeeded') {
+    return isPaymentNotApplied(payment) ? 'not_applied' : 'succeeded';
+  }
+  if (payment.status === 'canceled' || payment.status === 'refunded') return 'canceled';
+  return 'pending';
+};
+
 export const usePaymentReturn = (
   orgId: string | null,
   onSucceeded: (payment: PaymentRow) => void,
+  // Неприменённая оплата: подписку обновлять незачем, но историю платежей — да (там она
+  // помечается «Не применён»).
+  onNotApplied?: (payment: PaymentRow) => void,
 ): PaymentReturnState => {
   const [searchParams, setSearchParams] = useSearchParams();
   const paymentId = searchParams.get('payment');
@@ -76,10 +95,19 @@ export const usePaymentReturn = (
         const result = await dataProvider.getBillingPayment(orgId, paymentId);
         if (!active) return;
         setPayment(result);
-        if (result.status === 'succeeded') {
+        const outcome = paymentPollOutcome(result);
+        if (outcome === 'succeeded') {
           setPhase('succeeded');
           clearPaymentParam();
           onSucceeded(result);
+          return;
+        }
+        if (outcome === 'not_applied') {
+          // Параметр из URL не убираем — по той же причине, что у canceled ниже: иначе эффект
+          // перезапустится и сбросит phase в 'idle', предупреждение исчезнет сразу. После
+          // перезагрузки страницы опрос покажет то же предупреждение — состояние конечное.
+          setPhase('not_applied');
+          onNotApplied?.(result);
           return;
         }
         if (result.status === 'canceled') {
@@ -120,7 +148,7 @@ export const usePaymentReturn = (
     // searchParams/setSearchParams сознательно не в deps: обновление URL идёт через
     // мемоизированный clearPaymentParam (обёртка над setSearchParams с функциональным update),
     // повторный запуск эффекта должен решать только paymentId/orgId/attempt.
-  }, [paymentId, orgId, dataProvider, attempt, clearPaymentParam, onSucceeded]);
+  }, [paymentId, orgId, dataProvider, attempt, clearPaymentParam, onSucceeded, onNotApplied]);
 
   return {
     paymentId,

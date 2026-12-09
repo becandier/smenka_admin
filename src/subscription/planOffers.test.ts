@@ -178,6 +178,24 @@ describe('upgradeOffers', () => {
     expect(offers).toEqual([]);
   });
 
+  it('доплата сверх лимита платежа (amount_limit) — карточка скрыта, остальные видны', () => {
+    const offers = upgradeOffers(
+      options({
+        upgrades: [
+          upgrade({ to_plan_code: 'standard', to_plan_name: 'Стандарт', amount_minor: 500000 }),
+          upgrade({
+            available: false,
+            reason: 'amount_limit',
+            to_plan_code: 'premium',
+            to_plan_name: 'Премиум',
+            amount_minor: null,
+          }),
+        ],
+      }),
+    );
+    expect(offers.map((o) => o.planCode)).toEqual(['standard']);
+  });
+
   it('старый бэкенд без upgrades — фолбэк на одиночный upgrade', () => {
     const offers = upgradeOffers(
       options({

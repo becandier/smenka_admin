@@ -55,6 +55,17 @@ export const PaymentReturnBanner = ({
     );
   }
 
+  // Оплата получена, но не применена (succeeded без applied_at) — предупреждение, а не успех:
+  // подписка не изменилась, платёж разбирает super_admin в реестре «Платежи».
+  if (state.phase === 'not_applied') {
+    return (
+      <Alert severity="warning" sx={{ mb: 2 }}>
+        Оплата получена, но не применена к подписке автоматически. Мы проверим платёж и свяжемся с
+        вами.
+      </Alert>
+    );
+  }
+
   if (state.phase === 'error') {
     return (
       <Stack sx={{ mb: 2 }}>

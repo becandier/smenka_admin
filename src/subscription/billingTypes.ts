@@ -31,7 +31,8 @@ export interface BillingExtendOption {
 // `upgrades` (tariff_start/backend.md) to_plan_code/to_plan_name заполнены всегда.
 export interface BillingUpgradeOption {
   available: boolean;
-  reason?: 'not_applicable' | 'already_premium' | 'no_paid_period' | null;
+  // amount_limit — доплата превышает лимит одного платежа (tariff_start/backend.md).
+  reason?: 'not_applicable' | 'already_premium' | 'no_paid_period' | 'amount_limit' | null;
   from_plan_code?: string | null;
   to_plan_code?: string | null;
   to_plan_name?: string | null;

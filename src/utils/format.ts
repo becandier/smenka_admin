@@ -656,6 +656,30 @@ export const PAYMENT_STATUS_CHOICES = Object.entries(PAYMENT_STATUS_LABELS).map(
   name,
 }));
 
+// Оплата получена, но сервер её не применил: status=succeeded при пустом applied_at
+// (устаревшая ссылка, сменились тариф или период, организация удалена — backend
+// apply_payment). Состояние конечное: super_admin видит строку в реестре «Платежи» и решает
+// вручную (возврат), автоматически она уже не применится.
+export const isPaymentNotApplied = (payment: {
+  status: string;
+  applied_at?: string | null;
+}): boolean =>
+  payment.status === 'succeeded' &&
+  (payment.applied_at === null || payment.applied_at === undefined);
+
+// Статус платежа для истории организации: неприменённая оплата — «Не применён» (warning), а не
+// зелёное «Оплачен», иначе владелец думает, что подписка уже продлена.
+export const paymentStatusView = (payment: {
+  status: string;
+  applied_at?: string | null;
+}): { label: string; color: 'info' | 'success' | 'warning' | 'error' | 'default' } =>
+  isPaymentNotApplied(payment)
+    ? { label: 'Не применён', color: 'warning' }
+    : {
+        label: paymentStatusLabel(payment.status),
+        color: PAYMENT_STATUS_COLOR[payment.status] ?? 'default',
+      };
+
 // «Назначение» платежа для истории/реестра (admin.md, «История платежей»): «Премиум, 6 мес»
 // для продления, «Апгрейд до Премиума» для доплаты — months у апгрейда означает число
 // доплаченных месяцев (backend.md «payments.months»), а не срок продления, поэтому в

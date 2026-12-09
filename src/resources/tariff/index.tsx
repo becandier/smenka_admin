@@ -355,7 +355,18 @@ export const TariffPage = () => {
     [orgId, dataProvider, notify, loadBillingOptions, invalidateOrgSubscription],
   );
 
-  const paymentReturn = usePaymentReturn(canPay ? orgId : null, handlePaymentSucceeded);
+  // Неприменённая оплата (succeeded без applied_at): подписка не менялась — только обновить
+  // историю, где платёж помечается «Не применён». useCallback обязателен: колбэк в deps
+  // эффекта опроса, новая функция на каждый рендер перезапускала бы опрос.
+  const handlePaymentNotApplied = useCallback(() => {
+    setHistoryRefreshToken((t) => t + 1);
+  }, []);
+
+  const paymentReturn = usePaymentReturn(
+    canPay ? orgId : null,
+    handlePaymentSucceeded,
+    handlePaymentNotApplied,
+  );
 
   // Создать платёж и увести браузер на confirmation_url (admin.md: «Никаких платёжных форм…
   // на нашей стороне» — редирект, а не встроенный виджет). checkoutBusy не сбрасывается при
