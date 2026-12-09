@@ -72,3 +72,24 @@ export const memberSearchHaystack = (source: MemberNameSource): string =>
     .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
     .join(' ')
     .toLowerCase();
+
+// Подпись под именем в выборе сотрудника (penalties_list): различает тёзок — должность
+// (кастомная роль) и email, без email — логин. Показать нечего — null.
+export interface MemberDetailSource {
+  user_email?: string | null;
+  user_login?: string | null;
+  custom_role?: { name?: string | null } | null;
+}
+
+const nonEmpty = (value: string | null | undefined): string | null => {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  return trimmed === '' ? null : trimmed;
+};
+
+export const memberOptionDetail = (source: MemberDetailSource): string | null => {
+  const contact = nonEmpty(source.user_email) ?? nonEmpty(source.user_login);
+  const parts = [nonEmpty(source.custom_role?.name), contact].filter(
+    (part): part is string => part !== null,
+  );
+  return parts.length > 0 ? parts.join(' · ') : null;
+};

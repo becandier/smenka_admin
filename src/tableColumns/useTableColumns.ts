@@ -20,7 +20,9 @@ export const useTableColumns = (
   fields: readonly ColumnField[],
 ): TableColumnsState => {
   const store = useTableLayoutStore();
-  const saved = useSyncExternalStore(store?.subscribe ?? noopSubscribe, () => store?.get(tableId));
+  const snapshot = () => store?.get(tableId);
+  // Третий аргумент — тот же снимок для рендера в строку (тесты экранов без jsdom).
+  const saved = useSyncExternalStore(store?.subscribe ?? noopSubscribe, snapshot, snapshot);
   const parsed = useMemo(() => parseFields(fields), [fields]);
 
   // fields пересоздаются каждый рендер, а набор столбцов меняется редко (права, showRate):

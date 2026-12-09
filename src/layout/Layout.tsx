@@ -37,6 +37,7 @@ import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettings';
 import BarChartIcon from '@mui/icons-material/BarChart';
 import CurrencyRubleIcon from '@mui/icons-material/CurrencyRuble';
 import MoneyOffIcon from '@mui/icons-material/MoneyOff';
+import GavelIcon from '@mui/icons-material/Gavel';
 import PaidIcon from '@mui/icons-material/Paid';
 import LocalOfferIcon from '@mui/icons-material/LocalOffer';
 import MenuBookIcon from '@mui/icons-material/MenuBook';
@@ -303,6 +304,7 @@ const MyMenu = () => {
   };
   const financeItems = {
     payroll: see('/payroll'),
+    penalties: see('/penalties'),
     penaltyTemplates: see('/penalty-templates'),
     adjustments: see('/adjustments'),
     categories: see('/adjustment-categories'),
@@ -349,6 +351,7 @@ const MyMenu = () => {
   ]);
   const [financeOpen, setFinanceOpen, financeActive] = useGroupOpen([
     '/payroll',
+    '/penalties',
     '/penalty-templates',
     '/adjustments',
     '/adjustment-categories',
@@ -541,6 +544,15 @@ const MyMenu = () => {
                   to="/payroll"
                   primaryText="Зарплата"
                   leftIcon={<CurrencyRubleIcon />}
+                  sx={childItemIconSx}
+                />
+              )}
+              {/* penalties_list: список штрафов организации — перед «Шаблонами штрафов». */}
+              {financeItems.penalties && (
+                <Menu.Item
+                  to="/penalties"
+                  primaryText="Штрафы"
+                  leftIcon={<GavelIcon />}
                   sx={childItemIconSx}
                 />
               )}

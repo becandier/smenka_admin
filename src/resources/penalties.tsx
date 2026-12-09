@@ -1,5 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useDataProvider, useGetList, useNotify, useRecordContext } from 'react-admin';
+import {
+  BooleanInput,
+  DateInput,
+  FilterButton,
+  FunctionField,
+  List,
+  TextField as RaTextField,
+  TopToolbar,
+  useDataProvider,
+  useGetList,
+  useNotify,
+  useRecordContext,
+  useRefresh,
+  type RaRecord,
+} from 'react-admin';
 import {
   Alert,
   Box,
@@ -29,27 +43,35 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import { Link } from 'react-router-dom';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
 import MoneyOffIcon from '@mui/icons-material/MoneyOff';
-import {
-  formatMoneyMinor,
-  parseRublesToMinor,
-  shiftStatusLabel,
-} from '../utils/format';
-import { utcIsoToZonedInput, zonedInputToUtcIso } from '../utils/dates';
-import { useOrgAccess } from '../utils/useOrgAccess';
+import { formatMoneyMinor, shiftStatusLabel } from '../utils/format';
+import { utcIsoToZonedInput } from '../utils/dates';
+import { formatMemberNameFlat } from '../utils/memberName';
+import { useOrgAccess, useSectionReadOnly } from '../utils/useOrgAccess';
+import { penaltySubmitData, type PenaltyFormErrors } from './penaltyForm';
 import { MemberNameCell } from '../components/MemberNameCell';
+import {
+  MemberAutocomplete,
+  type MemberAutocompleteOption,
+} from '../components/MemberAutocomplete';
+import { MemberSelectFilter } from '../components/MemberSelectFilter';
+import { DateRangeAlert } from '../components/DateRangeAlert';
 import { RestoreButton } from '../components/RestoreButton';
 import { FeatureLockButton, LockedIconButton } from '../subscription/FeatureLock';
 import { useHasFeature, useIsReadOnly } from '../subscription/SubscriptionContext';
 import { OrganizationTimeText } from '../components/TimeText';
 import { formatDateTime, resolveOrganizationTime } from '../utils/time';
 import { useOrgTimezone } from '../utils/useOrgTimezone';
+import { wideDatagridScrollSx } from '../theme';
+import { ColumnsDatagrid, TableColumns, TableColumnsButton } from '../tableColumns/TableColumns';
 
 // Penalty (admin-facing) — снимок суммы/причины на момент назначения (см. fines/admin.md).
 // display_name — member_display_name/admin.md: рядом с настоящим user_name, null если не задан.
+// created_by_name — penalties_list/backend.md; старый бэк поля не отдаёт, в таблице тогда «—».
 export interface Penalty {
   id: string;
   member_id: string;
@@ -64,6 +86,7 @@ export interface Penalty {
   occurred_at: string;
   comment: string | null;
   created_by_user_id: string;
+  created_by_name?: string;
   created_at: string;
   updated_at: string;
   organization_timezone?: string | null;
@@ -81,27 +104,28 @@ interface ShiftOption {
   label: string;
 }
 
-interface PenaltyFormErrors {
-  reason?: string;
-  amount?: string;
-  occurred?: string;
-  shift?: string;
+interface MemberOption extends MemberAutocompleteOption {
+  user_id: string;
 }
 
 type AmountSource = 'template' | 'custom';
 
-// Диалог «Назначить штраф» (POST) / «Исправить» (PATCH). Используется и в карточке
-// участника, и на детали смены (там смена зафиксирована через lockedShift).
+// Диалог «Назначить штраф» (POST) / «Исправить» (PATCH). Используется в карточке участника,
+// на детали смены (там смена зафиксирована через lockedShift) и на странице «Штрафы». Без
+// memberId сотрудник выбирается в самом диалоге (назначение со страницы «Штрафы»), и селект
+// смен строится по выбранному.
 const PenaltyFormDialog = ({
   memberId,
   userId,
+  memberLabel,
   lockedShift,
   editing,
   onClose,
   onDone,
 }: {
-  memberId: string;
-  userId: string | null; // для селекта смен сотрудника; null → селект скрыт
+  memberId?: string | null; // зафиксированный сотрудник; нет — выбор в диалоге
+  userId?: string | null; // для селекта смен зафиксированного сотрудника; null → селект скрыт
+  memberLabel?: string; // имя зафиксированного сотрудника — показать в диалоге
   lockedShift?: ShiftOption | null; // фиксированная смена (с экрана «Смены»)
   editing: Penalty | null;
   onClose: () => void;
@@ -111,6 +135,8 @@ const PenaltyFormDialog = ({
   const notify = useNotify();
   const organizationTimezone = useOrgTimezone();
 
+  const pickMember = !memberId;
+  const [pickedMember, setPickedMember] = useState<MemberOption | null>(null);
   const [source, setSource] = useState<AmountSource>(editing?.template_id ? 'template' : 'custom');
   const [templateId, setTemplateId] = useState<string>(editing?.template_id ?? '');
   const [reason, setReason] = useState(editing?.reason ?? '');
@@ -128,24 +154,32 @@ const PenaltyFormDialog = ({
   // an existing API instant once its actual IANA timezone arrives; a new form has no initial
   // timestamp to rewrite.
   useEffect(() => {
-    if (editingOccurredAt) setOccurredAt(utcIsoToZonedInput(editingOccurredAt, organizationTimezone));
+    if (editingOccurredAt)
+      setOccurredAt(utcIsoToZonedInput(editingOccurredAt, organizationTimezone));
   }, [editingOccurredAt, organizationTimezone]);
 
+  // Сотрудники — только для выбора в диалоге (тот же запрос, что у диалога начисления).
+  const { data: members } = useGetList<MemberOption>(
+    'members',
+    { pagination: { page: 1, perPage: 500 }, sort: { field: 'user_name', order: 'ASC' } },
+    { enabled: pickMember },
+  );
   // Шаблоны нужны только в режиме создания «Из шаблона».
   const { data: templates } = useGetList<PenaltyTemplate>(
     'penalty-templates',
     { pagination: { page: 1, perPage: 200 }, sort: { field: 'created_at', order: 'DESC' } },
     { enabled: !editing },
   );
-  // Смены сотрудника для привязки (если смена не зафиксирована и есть user_id).
+  // Смены сотрудника для привязки (если смена не зафиксирована и сотрудник известен).
+  const shiftsUserId = pickMember ? (pickedMember?.user_id ?? null) : (userId ?? null);
   const { data: shifts } = useGetList(
     'org-shifts',
     {
       pagination: { page: 1, perPage: 100 },
       sort: { field: 'started_at', order: 'DESC' },
-      filter: { user_id: userId ?? '' },
+      filter: { user_id: shiftsUserId ?? '' },
     },
-    { enabled: Boolean(userId) && !lockedShift },
+    { enabled: Boolean(shiftsUserId) && !lockedShift },
   );
 
   const shiftOptions: ShiftOption[] = (shifts ?? []).map((s) => ({
@@ -166,19 +200,21 @@ const PenaltyFormDialog = ({
   };
 
   const handleSubmit = async (): Promise<void> => {
-    const nextErrors: PenaltyFormErrors = {};
-    const minor = parseRublesToMinor(amount);
-    if (reason.trim() === '') nextErrors.reason = 'Укажите причину';
-    if (minor === null) nextErrors.amount = 'Сумма больше нуля, не более 2 знаков';
-
-    const effectiveShift = lockedShift?.id ?? (shiftId === '' ? null : shiftId);
-    const occurredIso = occurredAt === '' ? null : zonedInputToUtcIso(occurredAt, organizationTimezone);
-    // Дата обязательна, только если смена не выбрана (иначе бэк подставит shift.started_at).
-    if (!effectiveShift && !occurredIso) nextErrors.occurred = 'Укажите дату (или выберите смену)';
-    if (occurredAt !== '' && !occurredIso) nextErrors.occurred = 'Некорректная дата';
-
-    if (Object.keys(nextErrors).length > 0 || minor === null) {
-      setErrors(nextErrors);
+    const result = penaltySubmitData(
+      {
+        memberId: memberId ?? pickedMember?.id ?? null,
+        templateId: source === 'template' && templateId !== '' ? templateId : null,
+        reason,
+        amount,
+        shiftId: lockedShift?.id ?? (shiftId === '' ? null : shiftId),
+        occurredAt,
+        comment,
+      },
+      editing,
+      organizationTimezone,
+    );
+    if ('errors' in result) {
+      setErrors(result.errors);
       return;
     }
 
@@ -187,30 +223,12 @@ const PenaltyFormDialog = ({
       if (editing) {
         await dataProvider.update('penalties', {
           id: editing.id,
-          data: {
-            reason: reason.trim(),
-            amount_minor: minor,
-            currency: 'RUB',
-            shift_id: effectiveShift,
-            occurred_at: occurredIso ?? editing.occurred_at,
-            comment: comment.trim() === '' ? null : comment.trim(),
-          },
+          data: result.data,
           previousData: editing,
         });
         notify('Штраф исправлен', { type: 'success' });
       } else {
-        await dataProvider.create('penalties', {
-          data: {
-            member_id: memberId,
-            template_id: source === 'template' && templateId !== '' ? templateId : null,
-            reason: reason.trim(),
-            amount_minor: minor,
-            currency: 'RUB',
-            shift_id: effectiveShift,
-            occurred_at: occurredIso,
-            comment: comment.trim() === '' ? null : comment.trim(),
-          },
-        });
+        await dataProvider.create('penalties', { data: result.data });
         notify('Штраф назначен', { type: 'success' });
       }
       onDone();
@@ -219,6 +237,7 @@ const PenaltyFormDialog = ({
       if (code === 'VALIDATION_ERROR') {
         const fieldErrors = (e?.body?.errors ?? {}) as Record<string, string>;
         setErrors({
+          member: fieldErrors.member_id,
           reason: fieldErrors.reason,
           amount: fieldErrors.amount_minor,
           occurred: fieldErrors.occurred_at,
@@ -231,6 +250,9 @@ const PenaltyFormDialog = ({
         setErrors({ shift: 'Смена не найдена или не принадлежит этому сотруднику' });
       } else if (code === 'PENALTY_TEMPLATE_NOT_FOUND') {
         notify('Шаблон не найден — введите причину и сумму вручную', { type: 'warning' });
+      } else if (code === 'MEMBER_NOT_FOUND' && pickMember) {
+        // Выбранного в диалоге сотрудника деактивировали — выбрать другого, не теряя форму.
+        setErrors({ member: 'Сотрудник не найден или не активен' });
       } else if (code === 'MEMBER_NOT_FOUND') {
         notify('Сотрудник не найден или не активен', { type: 'warning' });
         onDone();
@@ -252,6 +274,21 @@ const PenaltyFormDialog = ({
       <DialogTitle>{editing ? 'Исправить штраф' : 'Назначить штраф'}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
+          {pickMember ? (
+            <MemberAutocomplete
+              options={members ?? []}
+              value={pickedMember}
+              error={errors.member}
+              onChange={(value) => {
+                setPickedMember(value);
+                setShiftId('');
+                setErrors((prev) => ({ ...prev, member: undefined, shift: undefined }));
+              }}
+            />
+          ) : (
+            memberLabel && <TextField label="Сотрудник" value={memberLabel} disabled />
+          )}
+
           {!editing && (
             <FormControl>
               <FormLabel sx={{ fontSize: '0.8rem' }}>Источник суммы</FormLabel>
@@ -315,7 +352,7 @@ const PenaltyFormDialog = ({
           {lockedShift ? (
             <TextField label="Смена" value={lockedShift.label} disabled />
           ) : (
-            userId && (
+            shiftsUserId && (
               <TextField
                 select
                 label="Смена (опционально)"
@@ -367,6 +404,116 @@ const PenaltyFormDialog = ({
   );
 };
 
+// Подтверждение «Удалить штраф?» и сам DELETE — общие для карточки сотрудника и страницы
+// «Штрафы». onDone — после попытки (успех, 404 устаревшей записи, ошибка): закрыть и
+// перечитать список.
+const PenaltyDeleteDialog = ({
+  penalty,
+  onClose,
+  onDone,
+}: {
+  penalty: Penalty;
+  onClose: () => void;
+  onDone: () => void;
+}) => {
+  const dataProvider = useDataProvider();
+  const notify = useNotify();
+  const [saving, setSaving] = useState(false);
+
+  const handleDelete = async (): Promise<void> => {
+    setSaving(true);
+    try {
+      await dataProvider.delete('penalties', { id: penalty.id, previousData: penalty });
+      notify('Штраф удалён', { type: 'success' });
+    } catch (e: any) {
+      if (e?.body?.code === 'PENALTY_NOT_FOUND') {
+        notify('Штраф не найден', { type: 'warning' });
+      } else {
+        notify(e?.message ?? 'Ошибка удаления штрафа', { type: 'error' });
+      }
+    } finally {
+      setSaving(false);
+    }
+    onDone();
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>Удалить штраф?</DialogTitle>
+      <DialogContent>
+        <Typography>
+          {formatMoneyMinor(penalty.amount_minor)} — {penalty.reason}. Штраф перестанет учитываться
+          в зарплате; восстановить можно через «Показывать удалённые».
+        </Typography>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={saving}>
+          Отмена
+        </Button>
+        <Button
+          color="error"
+          variant="contained"
+          onClick={() => void handleDelete()}
+          disabled={saving}
+        >
+          Удалить
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+};
+
+// Восстановление удалённого штрафа; onDone — после попытки (перечитать список).
+const usePenaltyRestore = (onDone: () => void) => {
+  const dataProvider = useDataProvider();
+  const notify = useNotify();
+  return async (penalty: Penalty): Promise<void> => {
+    try {
+      await dataProvider.restorePenalty(penalty.id);
+      notify('Штраф восстановлен', { type: 'success' });
+    } catch (e: any) {
+      notify(e?.message ?? 'Не удалось восстановить штраф', { type: 'error' });
+    }
+    onDone();
+  };
+};
+
+// Кнопки строки штрафа (карточка сотрудника и страница «Штрафы»); видимость по правам и
+// read-only решает вызывающий. Восстановление и исправление гейтятся fines (backend.md,
+// «Энфорсмент фич»: POST .../restore, PATCH); удаление (DELETE) — нет («Остаются доступными
+// на Стандарте … DELETE шаблона/штрафа»): уже выписанный штраф можно снять и без Премиума.
+const PenaltyActionButtons = ({
+  penalty,
+  hasFines,
+  onEdit,
+  onDelete,
+  onRestore,
+}: {
+  penalty: Penalty;
+  hasFines: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
+  onRestore: () => Promise<void>;
+}) =>
+  penalty.is_deleted ? (
+    <FeatureLockButton locked={!hasFines} featureLabel="Штрафы">
+      <RestoreButton onRestore={onRestore} />
+    </FeatureLockButton>
+  ) : (
+    <>
+      {hasFines ? (
+        <IconButton size="small" aria-label="Исправить" onClick={onEdit}>
+          <EditIcon fontSize="small" />
+        </IconButton>
+      ) : (
+        <LockedIconButton ariaLabel="Исправить" featureLabel="Штрафы" />
+      )}
+      <IconButton size="small" aria-label="Удалить штраф" onClick={onDelete}>
+        <DeleteIcon fontSize="small" />
+      </IconButton>
+    </>
+  );
+
 // Секция «Штрафы» в карточке участника (members Edit). Список активных штрафов
 // (occurred_at DESC) + назначение/удаление/восстановление/исправление (unified_soft_delete:
 // «снять» → «Удалить», единая терминология с остальными ресурсами фичи). Доступ — раздел
@@ -376,7 +523,6 @@ export const MemberPenaltiesSection = () => {
   const record = useRecordContext();
   const { can } = useOrgAccess();
   const dataProvider = useDataProvider();
-  const notify = useNotify();
   const isReadOnly = useIsReadOnly();
   const hasFines = useHasFeature('fines');
   const [penalties, setPenalties] = useState<Penalty[] | null>(null);
@@ -408,6 +554,7 @@ export const MemberPenaltiesSection = () => {
       setPenalties([]);
     }
   }, [dataProvider, memberId, showDeleted]);
+  const restore = usePenaltyRestore(() => void load());
 
   useEffect(() => {
     if (canView && memberId) void load();
@@ -418,30 +565,6 @@ export const MemberPenaltiesSection = () => {
   const reloadAll = (): void => {
     setDialog({ open: false, editing: null });
     setDeleting(null);
-    void load();
-  };
-
-  const handleDelete = async (p: Penalty): Promise<void> => {
-    try {
-      await dataProvider.delete('penalties', { id: p.id, previousData: p });
-      notify('Штраф удалён', { type: 'success' });
-    } catch (e: any) {
-      if (e?.body?.code === 'PENALTY_NOT_FOUND') {
-        notify('Штраф не найден', { type: 'warning' });
-      } else {
-        notify(e?.message ?? 'Ошибка удаления штрафа', { type: 'error' });
-      }
-    }
-    reloadAll();
-  };
-
-  const handleRestore = async (p: Penalty): Promise<void> => {
-    try {
-      await dataProvider.restorePenalty(p.id);
-      notify('Штраф восстановлен', { type: 'success' });
-    } catch (e: any) {
-      notify(e?.message ?? 'Не удалось восстановить штраф', { type: 'error' });
-    }
     void load();
   };
 
@@ -513,37 +636,13 @@ export const MemberPenaltiesSection = () => {
                     восстановить штраф нельзя — прячем колонку целиком, а не по одной кнопке. */}
                 {canEdit && !isReadOnly && (
                   <TableCell align="right">
-                    {p.is_deleted ? (
-                      // Восстановление гейтится fines (backend.md, «Энфорсмент фич»,
-                      // POST .../penalties/{id}/restore).
-                      <FeatureLockButton locked={!hasFines} featureLabel="Штрафы">
-                        <RestoreButton onRestore={() => handleRestore(p)} />
-                      </FeatureLockButton>
-                    ) : (
-                      <>
-                        {/* Исправление (PATCH) гейтится fines; снятие (DELETE) — нет
-                            (backend.md, «Остаются доступными на Стандарте … DELETE шаблона/
-                            штрафа»): уже выписанный штраф можно снять даже без Премиума. */}
-                        {hasFines ? (
-                          <IconButton
-                            size="small"
-                            aria-label="Исправить"
-                            onClick={() => setDialog({ open: true, editing: p })}
-                          >
-                            <EditIcon fontSize="small" />
-                          </IconButton>
-                        ) : (
-                          <LockedIconButton ariaLabel="Исправить" featureLabel="Штрафы" />
-                        )}
-                        <IconButton
-                          size="small"
-                          aria-label="Удалить штраф"
-                          onClick={() => setDeleting(p)}
-                        >
-                          <DeleteIcon fontSize="small" />
-                        </IconButton>
-                      </>
-                    )}
+                    <PenaltyActionButtons
+                      penalty={p}
+                      hasFines={hasFines}
+                      onEdit={() => setDialog({ open: true, editing: p })}
+                      onDelete={() => setDeleting(p)}
+                      onRestore={() => restore(p)}
+                    />
                   </TableCell>
                 )}
               </TableRow>
@@ -563,21 +662,11 @@ export const MemberPenaltiesSection = () => {
       )}
 
       {deleting && (
-        <Dialog open onClose={() => setDeleting(null)} maxWidth="xs" fullWidth>
-          <DialogTitle>Удалить штраф?</DialogTitle>
-          <DialogContent>
-            <Typography>
-              {formatMoneyMinor(deleting.amount_minor)} — {deleting.reason}. Штраф перестанет
-              учитываться в зарплате; восстановить можно через «Показывать удалённые».
-            </Typography>
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setDeleting(null)}>Отмена</Button>
-            <Button color="error" variant="contained" onClick={() => void handleDelete(deleting)}>
-              Удалить
-            </Button>
-          </DialogActions>
-        </Dialog>
+        <PenaltyDeleteDialog
+          penalty={deleting}
+          onClose={() => setDeleting(null)}
+          onDone={reloadAll}
+        />
       )}
     </Box>
   );
@@ -656,5 +745,169 @@ export const ShiftPenaltySection = () => {
         )}
       </CardContent>
     </Card>
+  );
+};
+
+// --- Страница «Штрафы» (penalties_list/admin.md): список штрафов организации по образцу
+// «Начислений». Доступ — раздел «Штрафы» (access_profiles): просмотр — penalties:view,
+// действия — penalties:manage; super_admin — «нет доступа» (исключение в access.can()). ---
+
+const memberNameField = (r: RaRecord) => (
+  <MemberNameCell user_name={r.user_name} display_name={r.display_name} />
+);
+const shiftLinkField = (r: RaRecord) =>
+  r.shift_id ? <Link to={`/org-shifts/${r.shift_id}/show`}>Смена</Link> : '—';
+
+// Действия строки: те же диалоги, тексты и тарифные замки, что в карточке сотрудника.
+// Read-only (подписка или нет penalties:manage) — без действий.
+const PenaltyRowActions = ({ record }: { record: Penalty }) => {
+  const refresh = useRefresh();
+  const isReadOnly = useSectionReadOnly('penalties');
+  const hasFines = useHasFeature('fines');
+  const restore = usePenaltyRestore(refresh);
+  const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  if (isReadOnly) return null;
+
+  const done = (): void => {
+    setEditing(false);
+    setDeleting(false);
+    refresh();
+  };
+
+  return (
+    <Stack direction="row" spacing={0.5} alignItems="center">
+      <PenaltyActionButtons
+        penalty={record}
+        hasFines={hasFines}
+        onEdit={() => setEditing(true)}
+        onDelete={() => setDeleting(true)}
+        onRestore={() => restore(record)}
+      />
+      {editing && (
+        <PenaltyFormDialog
+          memberId={record.member_id}
+          userId={record.user_id}
+          memberLabel={formatMemberNameFlat(record)}
+          editing={record}
+          onClose={() => setEditing(false)}
+          onDone={done}
+        />
+      )}
+      {deleting && (
+        <PenaltyDeleteDialog penalty={record} onClose={() => setDeleting(false)} onDone={done} />
+      )}
+    </Stack>
+  );
+};
+
+// Столбцы штрафов (table_column_settings): key — идентификатор столбца, без key — служебный.
+const penaltyFields = [
+  <FunctionField key="employee" label="Сотрудник" render={memberNameField} sortable={false} />,
+  <FunctionField
+    key="amount"
+    label="Сумма"
+    render={(r: RaRecord) => formatMoneyMinor(r.amount_minor)}
+    sortable={false}
+  />,
+  <RaTextField key="reason" source="reason" label="Причина" sortable={false} />,
+  <FunctionField
+    key="occurred_at"
+    label="Дата"
+    render={(r: RaRecord) => (
+      <OrganizationTimeText value={r.occurred_at} timeZone={r.organization_timezone} kind="date" />
+    )}
+    sortable={false}
+  />,
+  <FunctionField key="shift" label="Смена" render={shiftLinkField} sortable={false} />,
+  <RaTextField
+    key="created_by"
+    source="created_by_name"
+    label="Кто назначил"
+    emptyText="—"
+    sortable={false}
+  />,
+  <RaTextField key="comment" source="comment" label="Комментарий" emptyText="—" sortable={false} />,
+  <FunctionField
+    label=""
+    render={(r: RaRecord) => <PenaltyRowActions record={r as Penalty} />}
+    sortable={false}
+  />,
+];
+
+// Источники фильтров — ровно параметры GET .../penalties (dataProvider.getList, filterKeys).
+const penaltyFilters = [
+  <MemberSelectFilter key="member_id" source="member_id" label="Сотрудник" idField="id" alwaysOn />,
+  <DateInput key="date_from" source="date_from" label="С даты" />,
+  <DateInput key="date_to" source="date_to" label="По дату" />,
+  <BooleanInput
+    key="include_deleted"
+    source="include_deleted"
+    label="Показывать удалённые"
+    alwaysOn
+  />,
+];
+
+const PenaltiesEmpty = () => (
+  <Box sx={{ textAlign: 'center', m: 6, color: 'text.secondary' }}>
+    <Typography variant="h6">Штрафов пока нет</Typography>
+  </Box>
+);
+
+// «Назначить штраф» — тот же диалог, сотрудник выбирается в нём. Без fines — замок с
+// диалогом апсейла, в read-only — скрыта. «Столбцы» — всегда.
+export const PenaltyListActions = () => {
+  const refresh = useRefresh();
+  const isReadOnly = useSectionReadOnly('penalties');
+  const hasFines = useHasFeature('fines');
+  const [open, setOpen] = useState(false);
+  return (
+    <TopToolbar>
+      <FilterButton />
+      {!isReadOnly && (
+        <FeatureLockButton locked={!hasFines} featureLabel="Штрафы">
+          <Button startIcon={<AddIcon />} onClick={() => setOpen(true)}>
+            Назначить штраф
+          </Button>
+        </FeatureLockButton>
+      )}
+      {!isReadOnly && open && (
+        <PenaltyFormDialog
+          editing={null}
+          onClose={() => setOpen(false)}
+          onDone={() => {
+            setOpen(false);
+            refresh();
+          }}
+        />
+      )}
+      <TableColumnsButton />
+    </TopToolbar>
+  );
+};
+
+export const PenaltyList = () => {
+  const timeZone = useOrgTimezone();
+  return (
+    <TableColumns tableId="penalties" fields={penaltyFields}>
+      <List
+        filters={penaltyFilters}
+        filter={{ __organization_timezone: timeZone }}
+        sort={{ field: 'occurred_at', order: 'DESC' }}
+        exporter={false}
+        empty={false}
+        actions={<PenaltyListActions />}
+      >
+        <DateRangeAlert />
+        <ColumnsDatagrid
+          bulkActionButtons={false}
+          empty={<PenaltiesEmpty />}
+          // Удалённые строки (include_deleted=true) погашены, как у начислений.
+          rowSx={(record) => (record.is_deleted ? { opacity: 0.55 } : {})}
+          sx={wideDatagridScrollSx}
+        />
+      </List>
+    </TableColumns>
   );
 };

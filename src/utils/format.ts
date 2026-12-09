@@ -445,8 +445,8 @@ export const adjustmentErrorMessage = (error: unknown, fallback = 'Ошибка'
   return fallback;
 };
 
-// Тип ручного начисления по знаку суммы (payroll_adjustments: сервер знает только сумму,
-// UI-концепция «доплата/удержание» — только на клиенте, backend.md «Калькулятор часов»).
+// Тип ручного начисления по знаку суммы (payroll_adjustments): доплата — сумма > 0, удержание —
+// < 0. Фильтр списка — параметр `type` сервера (penalties_list), «Все» — без параметра.
 export const ADJUSTMENT_TYPE_LABELS: Record<string, string> = {
   credit: 'Доплата',
   debit: 'Удержание',
@@ -456,9 +456,6 @@ export const ADJUSTMENT_TYPE_CHOICES = [
   { id: 'all', name: 'Все' },
   ...Object.entries(ADJUSTMENT_TYPE_LABELS).map(([id, name]) => ({ id, name })),
 ];
-
-export const adjustmentTypeOf = (amountMinor: number): 'credit' | 'debit' =>
-  amountMinor >= 0 ? 'credit' : 'debit';
 
 // --- Старт смены без геопроверки (shift_geo_photo_fallback) ---
 
