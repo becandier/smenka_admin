@@ -543,6 +543,25 @@ export const planNameOf = (
   plans: readonly { code: string; name: string }[],
 ): string => (code && plans.find((p) => p.code === code)?.name) || planCodeLabel(code);
 
+// Разбивка «По тарифам» сводки подписок (GET /admin/subscriptions/summary, by_plan):
+// «Старт: 1 · Стандарт: 2 · Премиум: 3» — названия из витрины, порядок как в витрине
+// (sort_order), коды, которых в витрине нет (неактивный тариф), — в конце.
+export const planCountsLabel = (
+  byPlan: Record<string, number>,
+  plans: readonly { code: string; name: string }[],
+): string => {
+  const rank = (code: string): number => {
+    const i = plans.findIndex((p) => p.code === code);
+    return i === -1 ? plans.length : i;
+  };
+  return (
+    Object.entries(byPlan)
+      .sort(([a], [b]) => rank(a) - rank(b))
+      .map(([code, count]) => `${planNameOf(code, plans)}: ${count}`)
+      .join(' · ') || '—'
+  );
+};
+
 // Русское склонение «N день/дня/дней» — «осталось N дней» (admin.md, экран «Тариф» и реестр).
 export const pluralizeDays = (n: number): string => {
   const abs = Math.abs(n);

@@ -1,6 +1,6 @@
 // Тексты апсейла и варианты апгрейда из данных (tariff_start/admin.md, «Проверка»).
 import { describe, expect, it } from 'vitest';
-import { PLAN_CODE_LABELS, planCodeLabel, planNameOf } from '../utils/format';
+import { PLAN_CODE_LABELS, planCodeLabel, planCountsLabel, planNameOf } from '../utils/format';
 import type { BillingOptions, BillingUpgradeOption } from './billingTypes';
 import {
   featureAvailabilityTitle,
@@ -71,6 +71,16 @@ describe('названия тарифов', () => {
     expect(planNameOf('start', [])).toBe('Старт');
     expect(planNameOf('archived', [renamed])).toBe('archived');
     expect(planNameOf(null, [renamed])).toBe('—');
+  });
+
+  it('сводка «По тарифам» — по-русски и в порядке витрины, неизвестные коды в конце', () => {
+    const ordered = [START, STANDARD, PREMIUM];
+    expect(planCountsLabel({ premium: 2, legacy: 1, start: 3, standard: 0 }, ordered)).toBe(
+      'Старт: 3 · Стандарт: 0 · Премиум: 2 · legacy: 1',
+    );
+    // Витрина не загрузилась — коды переводит карта-фолбэк.
+    expect(planCountsLabel({ start: 1 }, [])).toBe('Старт: 1');
+    expect(planCountsLabel({}, ordered)).toBe('—');
   });
 });
 
