@@ -95,9 +95,13 @@ const PlanComparisonTable = ({ plans: rawPlans }: { plans: PlanRow[] }) => {
   if (rawPlans.length === 0) return null;
   const plans = [...rawPlans].sort((a, b) => a.sort_order - b.sort_order);
   const limitCell = (n: number | null): string => (n === null ? 'Без ограничений' : String(n));
+  // contain: inline-size — ширина таблицы не всплывает в min-content страницы: без него на
+  // телефоне (390px) таблица из трёх тарифов растягивала всю раскладку react-admin вширь
+  // (горизонтальный скролл страницы), а не прокручивалась внутри своего блока.
   return (
-    <Box sx={{ overflowX: 'auto' }}>
-      <Table size="small">
+    <Box sx={{ overflowX: 'auto', contain: 'inline-size' }}>
+      {/* На телефоне — поуже поля ячеек, чтобы три тарифа почти помещались без прокрутки. */}
+      <Table size="small" sx={{ '& .MuiTableCell-root': { px: { xs: 1, sm: 2 } } }}>
         <TableHead>
           <TableRow>
             <TableCell>Параметр</TableCell>
