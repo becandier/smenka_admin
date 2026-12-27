@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   List,
   TextField,
@@ -17,6 +17,8 @@ import {
   maxLength,
   required,
   email,
+  useDataProvider,
+  useInput,
   useRecordContext,
   useRedirect,
   useGetList,
@@ -27,7 +29,20 @@ import {
 } from 'react-admin';
 import { useFormContext, useWatch } from 'react-hook-form';
 import { Link as RouterLink } from 'react-router-dom';
-import { Box, Button, Chip, FormHelperText, Link as MuiLink, Typography } from '@mui/material';
+import {
+  Alert,
+  Autocomplete,
+  Box,
+  Button,
+  Chip,
+  CircularProgress,
+  FormHelperText,
+  Link as MuiLink,
+  TextField as MuiTextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
+} from '@mui/material';
 import AutorenewIcon from '@mui/icons-material/Autorenew';
 import LockResetIcon from '@mui/icons-material/LockReset';
 import { MEMBER_ROLE_CHOICES, formatRateBadge } from '../utils/format';
@@ -37,6 +52,12 @@ import {
   generateClientPassword,
 } from '../utils/credentials';
 import { useOrgAccess } from '../utils/useOrgAccess';
+import { useCurrentOrg } from '../orgContext';
+import type {
+  AttachMemberPayload,
+  MemberCandidate,
+  MemberCandidatesResponse,
+} from '../providers/dataProvider';
 import { useIsReadOnly } from '../subscription/SubscriptionContext';
 import { TariffAwareToolbar } from '../subscription/TariffAwareToolbar';
 import { MemberRatesSection } from './memberRates';
@@ -45,6 +66,19 @@ import { MemberNameCell } from '../components/MemberNameCell';
 import { NoAccess } from '../components/NoAccess';
 import { OrganizationTimeText } from '../components/TimeText';
 import { ResetPasswordDialog, useIssuedCredentials } from './memberCredentials';
+import {
+  CANDIDATE_SEARCH_MAX_LENGTH,
+  createCandidateFetcher,
+  extractFieldErrorMessage,
+  formatCandidateLabel,
+  formatCandidateSubtitle,
+  resolveCandidateInputAction,
+  shouldShowEmptyCandidatesAlert,
+  submitAttachMember,
+  validateAccessMode,
+  validateMemberAttachValues,
+  type MemberCreateMode,
+} from './memberAttachUtils';
 import { ColumnsDatagrid, TableColumns, TableColumnsButton } from '../tableColumns/TableColumns';
 import { unavailableColumn } from '../tableColumns/fields';
 
@@ -76,14 +110,6 @@ const accessText = (r: RaRecord | undefined): string => {
   if (r?.role === 'admin') return 'Полный (администратор)';
   const name = profileName(r);
   return name ? `По профилю: ${name}` : 'Нет (сотрудник)';
-};
-
-// «По профилю» без выбранного профиля — ошибка формы (селекта может не быть вовсе, если
-// профилей ещё нет, поэтому ошибка — на самом переключателе).
-const validateAccessMode = (values: Record<string, any>, errors: Record<string, string>) => {
-  if (values.access_mode === 'profile' && !values.access_profile_id) {
-    errors.access_mode = 'Выберите профиль доступа';
-  }
 };
 
 const ProfileSelect = () => {
@@ -319,15 +345,281 @@ const MemberCreateFields = () => {
   );
 };
 
+export interface MemberCandidateAutocompleteProps {
+  options: MemberCandidate[];
+  value: MemberCandidate | null;
+  inputValue: string;
+  loading: boolean;
+  loadError: string | null;
+  showEmptyHint: boolean;
+  searchActive: boolean;
+  error?: unknown;
+  onChange: (next: MemberCandidate | null) => void;
+  onInputChange: (nextInput: string, reason: string) => void;
+  onBlur?: () => void;
+}
+
+// Серверный выбор существующего пользователя для привязки (attach_existing_member/admin.md).
+// filterOptions={(items) => items} отключает клиентский фильтр MUI, чтобы серверный поиск
+// по email/login не скрывался из списка опций.
+export const MemberCandidateAutocomplete = ({
+  options,
+  value,
+  inputValue,
+  loading,
+  loadError,
+  showEmptyHint,
+  searchActive,
+  error,
+  onChange,
+  onInputChange,
+  onBlur,
+}: MemberCandidateAutocompleteProps) => {
+  const errorText = extractFieldErrorMessage(error);
+
+  return (
+    <Box sx={{ width: '100%', mb: 2 }}>
+      <Autocomplete
+        options={options}
+        value={value}
+        inputValue={inputValue}
+        loading={loading}
+        loadingText="Загрузка…"
+        noOptionsText={searchActive ? 'Пользователи не найдены' : 'Нет доступных пользователей'}
+        filterOptions={(items) => items}
+        getOptionLabel={formatCandidateLabel}
+        getOptionKey={(option) => option.id}
+        isOptionEqualToValue={(option, current) => option.id === current.id}
+        onChange={(_, next) => onChange(next)}
+        onInputChange={(_, nextInput, reason) => onInputChange(nextInput, reason)}
+        onBlur={onBlur}
+        renderOption={({ key, ...props }, option) => {
+          const subtitle = formatCandidateSubtitle(option);
+          return (
+            <li key={key} {...props}>
+              <div>
+                <Typography variant="body2">{formatCandidateLabel(option)}</Typography>
+                {subtitle && (
+                  <Typography variant="caption" color="text.secondary">
+                    {subtitle}
+                  </Typography>
+                )}
+              </div>
+            </li>
+          );
+        }}
+        renderInput={(params) => (
+          <MuiTextField
+            {...params}
+            label="Пользователь"
+            InputLabelProps={{ ...params.InputLabelProps, required: true }}
+            inputProps={{ ...params.inputProps, maxLength: CANDIDATE_SEARCH_MAX_LENGTH }}
+            error={Boolean(errorText)}
+            helperText={errorText}
+            InputProps={{
+              ...params.InputProps,
+              endAdornment: (
+                <>
+                  {loading ? <CircularProgress color="inherit" size={20} /> : null}
+                  {params.InputProps.endAdornment}
+                </>
+              ),
+            }}
+          />
+        )}
+      />
+      {loadError && (
+        <Alert severity="error" sx={{ mt: 1 }}>
+          {loadError}
+        </Alert>
+      )}
+      {showEmptyHint && (
+        <Alert severity="info" sx={{ mt: 1 }}>
+          Нет доступных пользователей из других ваших организаций. Если нужно добавить сотрудника с
+          уже существующим аккаунтом Smenka, отправьте ему{' '}
+          <MuiLink component={RouterLink} to="/invite-code">
+            ссылку-приглашение
+          </MuiLink>
+          .
+        </Alert>
+      )}
+    </Box>
+  );
+};
+
+const MemberCandidateInput = () => {
+  const dataProvider = useDataProvider();
+  const { org } = useCurrentOrg();
+  const orgId = org?.id ?? null;
+  const { field, fieldState } = useInput({ source: 'user_id' });
+  const [options, setOptions] = useState<MemberCandidate[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<MemberCandidate | null>(null);
+  const [inputValue, setInputValue] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const fetcherRef = useRef<ReturnType<typeof createCandidateFetcher> | null>(null);
+  const prevOrgIdRef = useRef<string | null>(orgId);
+  const onChangeRef = useRef(field.onChange);
+
+  useEffect(() => {
+    onChangeRef.current = field.onChange;
+  }, [field.onChange]);
+
+  useEffect(() => {
+    if (prevOrgIdRef.current !== orgId) {
+      prevOrgIdRef.current = orgId;
+      setOptions([]);
+      setTotal(0);
+      setLoadError(null);
+      setSelected(null);
+      setInputValue('');
+      setSearchQuery('');
+      setHasLoaded(false);
+      onChangeRef.current('');
+    }
+
+    if (orgId === null) {
+      fetcherRef.current = null;
+      setLoading(false);
+      return;
+    }
+
+    const fetcher = createCandidateFetcher(
+      (search, limit, offset) =>
+        dataProvider.getMemberCandidates(
+          search,
+          limit,
+          offset,
+        ) as Promise<MemberCandidatesResponse>,
+      {
+        onLoading: () => {
+          setLoading(true);
+          setLoadError(null);
+        },
+        onSuccess: (items, totalCount) => {
+          setOptions(items);
+          setTotal(totalCount);
+          setHasLoaded(true);
+          setLoading(false);
+        },
+        onError: (message) => {
+          setLoadError(message);
+          setLoading(false);
+        },
+      },
+    );
+    fetcherRef.current = fetcher;
+    fetcher.load('', { immediate: true });
+    return () => {
+      fetcher.dispose();
+      fetcherRef.current = null;
+    };
+  }, [dataProvider, orgId]);
+
+  const handleChange = (next: MemberCandidate | null) => {
+    setSelected(next);
+    field.onChange(next ? next.id : '');
+  };
+
+  const handleInputChange = (nextInput: string, reason: string) => {
+    setInputValue(nextInput);
+    const action = resolveCandidateInputAction({
+      nextInput,
+      reason,
+      hasSelected: selected !== null,
+      currentSearch: searchQuery,
+    });
+    if (action.clearSelection) {
+      setSelected(null);
+      field.onChange('');
+    }
+    if (action.nextSearch !== null) {
+      setSearchQuery(action.nextSearch);
+      fetcherRef.current?.load(action.nextSearch, { immediate: action.loadImmediate });
+    }
+  };
+
+  const showEmptyHint = shouldShowEmptyCandidatesAlert({
+    loading,
+    hasLoaded,
+    loadError,
+    total,
+    search: searchQuery,
+  });
+
+  return (
+    <MemberCandidateAutocomplete
+      options={options}
+      value={selected}
+      inputValue={inputValue}
+      loading={loading}
+      loadError={loadError}
+      showEmptyHint={showEmptyHint}
+      searchActive={searchQuery.trim() !== ''}
+      error={fieldState.error?.message}
+      onChange={handleChange}
+      onInputChange={handleInputChange}
+      onBlur={field.onBlur}
+    />
+  );
+};
+
+const MemberAttachFields = () => (
+  <>
+    <MemberCandidateInput />
+    <AccessModeInput mode="create" />
+    <ReferenceInput source="role_id" reference="roles">
+      <SelectInput label="Кастомная роль" optionText="name" emptyText="— нет —" />
+    </ReferenceInput>
+    <TextInput
+      source="display_name"
+      label="Имя в организации"
+      helperText="Как сотрудник отображается в организации. Пусто — показываем «Имя»"
+      inputProps={{ maxLength: 100 }}
+      validate={maxLength(100, 'Не более 100 символов')}
+      fullWidth
+    />
+  </>
+);
+
 // Ответ dataProvider.create('members', ...) несёт временные _login/_password (см. комментарий
 // там же) — читаем их в onSuccess и сразу открываем окно выдачи доступа (admin.md, п.3:
 // «Показывается сразу после успешного создания»). redirect={false} + собственный onSuccess
 // отключают штатные notify/redirect Create — на список уходим сами при закрытии диалога.
+// Режим «Существующий пользователь» (attach_existing_member/admin.md) вызывает
+// dataProvider.attachMember без окна выдачи пароля.
 // Право «Сотрудники · управление» проверяет RequireAccess на маршруте (App.tsx).
-export const MemberCreate = () => {
+export const MemberCreate = ({
+  initialMode = 'new',
+}: {
+  initialMode?: MemberCreateMode;
+} = {}) => {
   const isReadOnly = useIsReadOnly();
   const redirect = useRedirect();
+  const notify = useNotify();
+  const refresh = useRefresh();
+  const dataProvider = useDataProvider();
+  const { isFull } = useOrgAccess();
+  const [mode, setMode] = useState<MemberCreateMode>(initialMode);
   const { dialog, show } = useIssuedCredentials(() => redirect('list', 'members'));
+
+  const handleAttachSubmit = useCallback(
+    (values: Record<string, unknown>) =>
+      submitAttachMember(
+        {
+          attachMember: (payload: AttachMemberPayload) => dataProvider.attachMember(payload),
+          notify,
+          refresh,
+          redirect,
+        },
+        values,
+        isFull,
+      ),
+    [dataProvider, isFull, notify, refresh, redirect],
+  );
 
   // isReadOnly гейтит саму форму, не только CreateButton в MemberListActions — маршрут
   // /members/create остаётся доступен по прямой ссылке независимо от того, откуда открыт.
@@ -345,9 +637,34 @@ export const MemberCreate = () => {
           },
         }}
       >
-        <SimpleForm validate={validateMemberCreate}>
-          <MemberCreateFields />
-        </SimpleForm>
+        <Box sx={{ px: 2, pt: 2 }}>
+          <ToggleButtonGroup
+            value={mode}
+            exclusive
+            size="small"
+            aria-label="Способ добавления сотрудника"
+            onChange={(_, next: MemberCreateMode | null) => {
+              if (next) setMode(next);
+            }}
+          >
+            <ToggleButton value="new">Новый пользователь</ToggleButton>
+            <ToggleButton value="existing">Существующий пользователь</ToggleButton>
+          </ToggleButtonGroup>
+        </Box>
+        {mode === 'new' ? (
+          <SimpleForm key="new" validate={validateMemberCreate}>
+            <MemberCreateFields />
+          </SimpleForm>
+        ) : (
+          <SimpleForm
+            key="existing"
+            noValidate
+            validate={validateMemberAttachValues}
+            onSubmit={handleAttachSubmit}
+          >
+            <MemberAttachFields />
+          </SimpleForm>
+        )}
       </Create>
       {dialog}
     </>

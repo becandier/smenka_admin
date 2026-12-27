@@ -43,6 +43,29 @@ export interface AccessCatalogSection {
   levels: AccessLevel[];
 }
 
+// Кандидат на привязку существующего пользователя в организацию (attach_existing_member).
+export interface MemberCandidate {
+  id: string;
+  name: string;
+  email: string | null;
+  login: string | null;
+}
+
+export interface MemberCandidatesResponse {
+  items: MemberCandidate[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface AttachMemberPayload {
+  user_id: string;
+  role?: 'employee' | 'admin';
+  role_id?: string | null;
+  access_profile_id?: string | null;
+  display_name?: string | null;
+}
+
 // Категории ресурсов:
 //  - PLATFORM_SERVER — серверная пагинация через /admin/* ({items,total,limit,offset}).
 //  - org-shifts/penalties — серверная пагинация через /organizations/{org}/...
@@ -230,6 +253,30 @@ const ACCESS_PROFILE_MEMBER_ERRORS = {
     status: 404,
     message: 'Профиль доступа не найден — возможно, он удалён',
   },
+};
+
+// Ошибки привязки существующего пользователя (attach_existing_member/admin.md) по error.code.
+const ATTACH_MEMBER_ERRORS: Record<string, { field: string; status: number; message?: string }> = {
+  ALREADY_MEMBER: {
+    field: 'user_id',
+    status: 409,
+    message: 'Пользователь уже состоит в этой организации',
+  },
+  OWNER_CANNOT_JOIN: {
+    field: 'user_id',
+    status: 400,
+    message: 'Владелец организации не может быть добавлен как участник',
+  },
+  USER_NOT_FOUND: {
+    field: 'user_id',
+    status: 404,
+    message: 'Пользователь не найден или недоступен',
+  },
+  INVALID_DISPLAY_NAME: {
+    field: 'display_name',
+    status: 400,
+  },
+  ...ACCESS_PROFILE_MEMBER_ERRORS,
 };
 
 // members (create/update): LOGIN_TAKEN/EMAIL_TAKEN/INVALID_DISPLAY_NAME/
@@ -1723,6 +1770,58 @@ export const dataProvider: DataProvider = {
       method: 'POST',
       body: JSON.stringify({ password: password ?? null }),
     }),
+  // Кандидаты на привязку существующего пользователя (attach_existing_member/backend.md):
+  // GET .../members/candidates?search=&limit=&offset=.
+  getMemberCandidates: async (
+    search?: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<MemberCandidatesResponse> => {
+    const query = new URLSearchParams({
+      limit: String(limit),
+      offset: String(offset),
+    });
+    const trimmed = typeof search === 'string' ? search.trim().slice(0, 100) : '';
+    if (trimmed !== '') query.set('search', trimmed);
+    const data = await request(`${orgBase()}/members/candidates?${query.toString()}`);
+    const rawItems: unknown[] = Array.isArray(data?.items) ? data.items : [];
+    const items: MemberCandidate[] = rawItems.map((raw: any) => ({
+      id: String(raw?.id ?? ''),
+      name: typeof raw?.name === 'string' ? raw.name : '',
+      email: typeof raw?.email === 'string' && raw.email !== '' ? raw.email : null,
+      login: typeof raw?.login === 'string' && raw.login !== '' ? raw.login : null,
+    }));
+    return {
+      items,
+      total: typeof data?.total === 'number' ? data.total : items.length,
+      limit: typeof data?.limit === 'number' ? data.limit : limit,
+      offset: typeof data?.offset === 'number' ? data.offset : offset,
+    };
+  },
+  // Привязка существующего пользователя к текущей организации (attach_existing_member/backend.md):
+  // POST .../members/attach → MemberResponse (без генерации пароля). Ошибки маппятся по error.code.
+  attachMember: async (payload: AttachMemberPayload): Promise<any> => {
+    const body: Record<string, unknown> = {
+      user_id: payload.user_id,
+      role: payload.role ?? 'employee',
+      role_id: payload.role_id ? payload.role_id : null,
+      display_name: normalizeDisplayName(payload.display_name),
+    };
+    // access_profile_id передаём только когда он задан — обладателю профиля с members:manage
+    // бэк запрещает само поле (403 FORBIDDEN), как и в create('members').
+    if (typeof payload.access_profile_id === 'string' && payload.access_profile_id !== '') {
+      body.access_profile_id = payload.access_profile_id;
+    }
+    try {
+      const attached = await request(`${orgBase()}/members/attach`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      return mapMember(attached ?? {});
+    } catch (e: any) {
+      return rethrowMemberErrorAsField(e, ATTACH_MEMBER_ERRORS);
+    }
+  },
   // Настройки платформы → Провайдеры входа (oauth_login, super_admin-only). Контракт
   // (backend.md) не фиксирует конверт списка — принимаем и {items:[...]}, и голый массив.
   getOauthProviders: async (): Promise<OauthProviderRow[]> => {
