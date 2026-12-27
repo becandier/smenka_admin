@@ -7,6 +7,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'org.delete': 'Удаление организации',
   'org.invite_rotate': 'Ротация инвайт-кода',
   'member.join': 'Вступление в организацию',
+  'member.attach': 'Привязка существующего сотрудника',
   'member.remove': 'Удаление участника',
   'member.role_update': 'Смена роли участника',
   'settings.update': 'Изменены настройки',
