@@ -10,6 +10,7 @@ import {
   AdminContext,
   HttpError,
   ResourceContextProvider,
+  getSimpleValidationResolver,
   memoryStore,
   type DataProvider,
 } from 'react-admin';
@@ -47,10 +48,13 @@ import {
 import {
   CANDIDATE_PAGE_LIMIT,
   CANDIDATE_SEARCH_DEBOUNCE_MS,
+  CANDIDATE_SEARCH_MAX_LENGTH,
   buildAttachMemberPayload,
   createCandidateFetcher,
+  extractFieldErrorMessage,
   formatCandidateLabel,
   formatCandidateSubtitle,
+  resolveCandidateInputAction,
   shouldShowEmptyCandidatesAlert,
   submitAttachMember,
   validateMemberAttachValues,
@@ -180,6 +184,20 @@ describe('dataProvider.getMemberCandidates', () => {
       offset: '5',
       search: 'хабиб',
     });
+  });
+
+  it('обрезает search длиннее 100 символов перед отправкой, чтобы избежать 422 от бэка', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ data: { items: [], total: 0, limit: 20, offset: 0 }, error: null }),
+    );
+    const longSearch = `  ${'а'.repeat(135)}  `;
+
+    await dataProvider.getMemberCandidates(longSearch);
+    const [path] = fetchMock.mock.calls[0] as [string];
+    const [, qs] = path.split('?');
+    const sentSearch = new URLSearchParams(qs).get('search');
+    expect(sentSearch).toBe('а'.repeat(CANDIDATE_SEARCH_MAX_LENGTH));
+    expect(sentSearch?.length).toBe(100);
   });
 });
 
@@ -542,6 +560,102 @@ describe('MemberCandidateAutocomplete и форматирование канди
     );
     expect(html).toContain('role="progressbar"');
     expect(htmlText(html)).toContain('Не удалось загрузить кандидатов');
+  });
+
+  it('безопасно рендерит ошибку-объект от getSimpleValidationResolver (не роняет React) и не ставит HTML5 required на input', async () => {
+    expect(extractFieldErrorMessage('Серверная ошибка')).toBe('Серверная ошибка');
+    expect(extractFieldErrorMessage({ message: 'Выберите пользователя' })).toBe(
+      'Выберите пользователя',
+    );
+    expect(extractFieldErrorMessage({ message: { message: 'Вложенная ошибка' } })).toBe(
+      'Вложенная ошибка',
+    );
+    expect(extractFieldErrorMessage(undefined)).toBeUndefined();
+
+    // Реальный вывод getSimpleValidationResolver из react-admin: fieldState.error.message — объект { message }.
+    const resolver = getSimpleValidationResolver(validateMemberAttachValues);
+    const resolved = await resolver({}, undefined, {
+      fields: {},
+      shouldUseNativeValidation: false,
+    });
+    const fieldErrorMessage = (resolved.errors as Record<string, { message?: unknown }>).user_id
+      ?.message;
+    expect(fieldErrorMessage).toEqual({ message: 'Выберите пользователя' });
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <MemberCandidateAutocomplete
+          options={[]}
+          value={null}
+          inputValue=""
+          loading={false}
+          loadError={null}
+          showEmptyHint={false}
+          searchActive={false}
+          error={fieldErrorMessage}
+          onChange={vi.fn()}
+          onInputChange={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(htmlText(html)).toContain('Выберите пользователя');
+    expect(html).not.toMatch(/<input[^>]*\srequired(?:=|\s|>)/);
+    expect(html).toContain('maxLength="100"');
+  });
+
+  it('при blur после неудачного поиска (reason=reset, nextInput="") сбрасывает search и немедленно перезагружает начальный список', async () => {
+    vi.useFakeTimers();
+    const fetchCandidates = vi.fn(
+      (search?: string): Promise<MemberCandidatesResponse> =>
+        Promise.resolve({
+          items: search ? [] : [CANDIDATE_FULL, CANDIDATE_EMAIL_ONLY],
+          total: search ? 0 : 2,
+          limit: CANDIDATE_PAGE_LIMIT,
+          offset: 0,
+        }),
+    );
+    const onSuccess = vi.fn();
+    const fetcher = createCandidateFetcher(fetchCandidates, {
+      onLoading: vi.fn(),
+      onSuccess,
+      onError: vi.fn(),
+    });
+
+    // Пользователь ввёл «несуществующий», получил пустой список, затем кликнул мимо (blur → reset '').
+    const resetAction = resolveCandidateInputAction({
+      nextInput: '',
+      reason: 'reset',
+      hasSelected: false,
+      currentSearch: 'несуществующий',
+    });
+    expect(resetAction).toEqual({
+      clearSelection: false,
+      nextSearch: '',
+      loadImmediate: true,
+    });
+
+    if (resetAction.nextSearch !== null) {
+      fetcher.load(resetAction.nextSearch, { immediate: resetAction.loadImmediate });
+    }
+    // Немедленный вызов без ожидания 250 мс debounce.
+    expect(fetchCandidates).toHaveBeenCalledTimes(1);
+    expect(fetchCandidates).toHaveBeenLastCalledWith(undefined, 20, 0);
+    await Promise.resolve();
+    expect(onSuccess).toHaveBeenLastCalledWith([CANDIDATE_FULL, CANDIDATE_EMAIL_ONLY], 2);
+
+    // При выборе кандидата MUI тоже шлёт reason='reset' (с непустым nextInput) — сеть не дёргаем.
+    expect(
+      resolveCandidateInputAction({
+        nextInput: 'Хабиб Админ',
+        reason: 'reset',
+        hasSelected: true,
+        currentSearch: 'хабиб',
+      }),
+    ).toEqual({
+      clearSelection: false,
+      nextSearch: null,
+      loadImmediate: false,
+    });
   });
 });
 

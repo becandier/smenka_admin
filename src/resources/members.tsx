@@ -67,9 +67,12 @@ import { NoAccess } from '../components/NoAccess';
 import { OrganizationTimeText } from '../components/TimeText';
 import { ResetPasswordDialog, useIssuedCredentials } from './memberCredentials';
 import {
+  CANDIDATE_SEARCH_MAX_LENGTH,
   createCandidateFetcher,
+  extractFieldErrorMessage,
   formatCandidateLabel,
   formatCandidateSubtitle,
+  resolveCandidateInputAction,
   shouldShowEmptyCandidatesAlert,
   submitAttachMember,
   validateAccessMode,
@@ -350,7 +353,7 @@ export interface MemberCandidateAutocompleteProps {
   loadError: string | null;
   showEmptyHint: boolean;
   searchActive: boolean;
-  error?: string;
+  error?: unknown;
   onChange: (next: MemberCandidate | null) => void;
   onInputChange: (nextInput: string, reason: string) => void;
   onBlur?: () => void;
@@ -371,73 +374,78 @@ export const MemberCandidateAutocomplete = ({
   onChange,
   onInputChange,
   onBlur,
-}: MemberCandidateAutocompleteProps) => (
-  <Box sx={{ width: '100%', mb: 2 }}>
-    <Autocomplete
-      options={options}
-      value={value}
-      inputValue={inputValue}
-      loading={loading}
-      loadingText="Загрузка…"
-      noOptionsText={searchActive ? 'Пользователи не найдены' : 'Нет доступных пользователей'}
-      filterOptions={(items) => items}
-      getOptionLabel={formatCandidateLabel}
-      getOptionKey={(option) => option.id}
-      isOptionEqualToValue={(option, current) => option.id === current.id}
-      onChange={(_, next) => onChange(next)}
-      onInputChange={(_, nextInput, reason) => onInputChange(nextInput, reason)}
-      onBlur={onBlur}
-      renderOption={({ key, ...props }, option) => {
-        const subtitle = formatCandidateSubtitle(option);
-        return (
-          <li key={key} {...props}>
-            <div>
-              <Typography variant="body2">{formatCandidateLabel(option)}</Typography>
-              {subtitle && (
-                <Typography variant="caption" color="text.secondary">
-                  {subtitle}
-                </Typography>
-              )}
-            </div>
-          </li>
-        );
-      }}
-      renderInput={(params) => (
-        <MuiTextField
-          {...params}
-          label="Пользователь"
-          required
-          error={Boolean(error)}
-          helperText={error}
-          InputProps={{
-            ...params.InputProps,
-            endAdornment: (
-              <>
-                {loading ? <CircularProgress color="inherit" size={20} /> : null}
-                {params.InputProps.endAdornment}
-              </>
-            ),
-          }}
-        />
+}: MemberCandidateAutocompleteProps) => {
+  const errorText = extractFieldErrorMessage(error);
+
+  return (
+    <Box sx={{ width: '100%', mb: 2 }}>
+      <Autocomplete
+        options={options}
+        value={value}
+        inputValue={inputValue}
+        loading={loading}
+        loadingText="Загрузка…"
+        noOptionsText={searchActive ? 'Пользователи не найдены' : 'Нет доступных пользователей'}
+        filterOptions={(items) => items}
+        getOptionLabel={formatCandidateLabel}
+        getOptionKey={(option) => option.id}
+        isOptionEqualToValue={(option, current) => option.id === current.id}
+        onChange={(_, next) => onChange(next)}
+        onInputChange={(_, nextInput, reason) => onInputChange(nextInput, reason)}
+        onBlur={onBlur}
+        renderOption={({ key, ...props }, option) => {
+          const subtitle = formatCandidateSubtitle(option);
+          return (
+            <li key={key} {...props}>
+              <div>
+                <Typography variant="body2">{formatCandidateLabel(option)}</Typography>
+                {subtitle && (
+                  <Typography variant="caption" color="text.secondary">
+                    {subtitle}
+                  </Typography>
+                )}
+              </div>
+            </li>
+          );
+        }}
+        renderInput={(params) => (
+          <MuiTextField
+            {...params}
+            label="Пользователь"
+            InputLabelProps={{ ...params.InputLabelProps, required: true }}
+            inputProps={{ ...params.inputProps, maxLength: CANDIDATE_SEARCH_MAX_LENGTH }}
+            error={Boolean(errorText)}
+            helperText={errorText}
+            InputProps={{
+              ...params.InputProps,
+              endAdornment: (
+                <>
+                  {loading ? <CircularProgress color="inherit" size={20} /> : null}
+                  {params.InputProps.endAdornment}
+                </>
+              ),
+            }}
+          />
+        )}
+      />
+      {loadError && (
+        <Alert severity="error" sx={{ mt: 1 }}>
+          {loadError}
+        </Alert>
       )}
-    />
-    {loadError && (
-      <Alert severity="error" sx={{ mt: 1 }}>
-        {loadError}
-      </Alert>
-    )}
-    {showEmptyHint && (
-      <Alert severity="info" sx={{ mt: 1 }}>
-        Нет доступных пользователей из других ваших организаций. Если нужно добавить сотрудника с
-        уже существующим аккаунтом Smenka, отправьте ему{' '}
-        <MuiLink component={RouterLink} to="/invite-code">
-          ссылку-приглашение
-        </MuiLink>
-        .
-      </Alert>
-    )}
-  </Box>
-);
+      {showEmptyHint && (
+        <Alert severity="info" sx={{ mt: 1 }}>
+          Нет доступных пользователей из других ваших организаций. Если нужно добавить сотрудника с
+          уже существующим аккаунтом Smenka, отправьте ему{' '}
+          <MuiLink component={RouterLink} to="/invite-code">
+            ссылку-приглашение
+          </MuiLink>
+          .
+        </Alert>
+      )}
+    </Box>
+  );
+};
 
 const MemberCandidateInput = () => {
   const dataProvider = useDataProvider();
@@ -463,11 +471,20 @@ const MemberCandidateInput = () => {
   useEffect(() => {
     if (prevOrgIdRef.current !== orgId) {
       prevOrgIdRef.current = orgId;
+      setOptions([]);
+      setTotal(0);
+      setLoadError(null);
       setSelected(null);
       setInputValue('');
       setSearchQuery('');
       setHasLoaded(false);
       onChangeRef.current('');
+    }
+
+    if (orgId === null) {
+      fetcherRef.current = null;
+      setLoading(false);
+      return;
     }
 
     const fetcher = createCandidateFetcher(
@@ -509,16 +526,19 @@ const MemberCandidateInput = () => {
 
   const handleInputChange = (nextInput: string, reason: string) => {
     setInputValue(nextInput);
-    if (reason === 'input') {
-      if (selected !== null) {
-        setSelected(null);
-        field.onChange('');
-      }
-      setSearchQuery(nextInput);
-      fetcherRef.current?.load(nextInput, { immediate: false });
-    } else if (reason === 'clear') {
-      setSearchQuery('');
-      fetcherRef.current?.load('', { immediate: false });
+    const action = resolveCandidateInputAction({
+      nextInput,
+      reason,
+      hasSelected: selected !== null,
+      currentSearch: searchQuery,
+    });
+    if (action.clearSelection) {
+      setSelected(null);
+      field.onChange('');
+    }
+    if (action.nextSearch !== null) {
+      setSearchQuery(action.nextSearch);
+      fetcherRef.current?.load(action.nextSearch, { immediate: action.loadImmediate });
     }
   };
 
@@ -638,6 +658,7 @@ export const MemberCreate = ({
         ) : (
           <SimpleForm
             key="existing"
+            noValidate
             validate={validateMemberAttachValues}
             onSubmit={handleAttachSubmit}
           >

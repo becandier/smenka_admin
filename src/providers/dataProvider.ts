@@ -1781,7 +1781,7 @@ export const dataProvider: DataProvider = {
       limit: String(limit),
       offset: String(offset),
     });
-    const trimmed = typeof search === 'string' ? search.trim() : '';
+    const trimmed = typeof search === 'string' ? search.trim().slice(0, 100) : '';
     if (trimmed !== '') query.set('search', trimmed);
     const data = await request(`${orgBase()}/members/candidates?${query.toString()}`);
     const rawItems: unknown[] = Array.isArray(data?.items) ? data.items : [];

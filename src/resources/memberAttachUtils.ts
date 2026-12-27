@@ -12,6 +12,70 @@ export type MemberCreateMode = 'new' | 'existing';
 
 export const CANDIDATE_PAGE_LIMIT = 20;
 export const CANDIDATE_SEARCH_DEBOUNCE_MS = 250;
+export const CANDIDATE_SEARCH_MAX_LENGTH = 100;
+
+// Извлекает отображаемую строку ошибки поля: getSimpleValidationResolver из ra-core кладёт
+// в fieldState.error.message объект `{ message: string }` (или RaTranslationObj), тогда как
+// setSubmissionErrors — обычную строку. Прямой рендер объекта в MUI helperText роняет React.
+export const extractFieldErrorMessage = (error: unknown): string | undefined => {
+  if (typeof error === 'string') {
+    return error.trim() !== '' ? error : undefined;
+  }
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    return extractFieldErrorMessage((error as { message?: unknown }).message);
+  }
+  return undefined;
+};
+
+export interface CandidateInputChangeParams {
+  nextInput: string;
+  reason: string;
+  hasSelected: boolean;
+  currentSearch: string;
+}
+
+export interface CandidateInputChangeAction {
+  clearSelection: boolean;
+  nextSearch: string | null;
+  loadImmediate: boolean;
+}
+
+// Решение по обновлению поиска и загрузке кандидатов при onInputChange MUI Autocomplete.
+// При blur с невыбранным текстом MUI (clearOnBlur=true) вызывает reason='reset' с nextInput='':
+// если был активный поиск и кандидат не выбран, сбрасываем search и сразу грузим начальный список.
+export const resolveCandidateInputAction = ({
+  nextInput,
+  reason,
+  hasSelected,
+  currentSearch,
+}: CandidateInputChangeParams): CandidateInputChangeAction => {
+  if (reason === 'input') {
+    return {
+      clearSelection: hasSelected,
+      nextSearch: nextInput,
+      loadImmediate: false,
+    };
+  }
+  if (reason === 'clear') {
+    return {
+      clearSelection: false,
+      nextSearch: '',
+      loadImmediate: true,
+    };
+  }
+  if (reason === 'reset' && nextInput === '' && !hasSelected && currentSearch !== '') {
+    return {
+      clearSelection: false,
+      nextSearch: '',
+      loadImmediate: true,
+    };
+  }
+  return {
+    clearSelection: false,
+    nextSearch: null,
+    loadImmediate: false,
+  };
+};
 
 // «По профилю» без выбранного профиля — ошибка формы (селекта может не быть вовсе, если
 // профилей ещё нет, поэтому ошибка — на самом переключателе).
