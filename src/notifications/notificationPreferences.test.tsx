@@ -3,9 +3,9 @@
 //   getNotificationPreferences, updateNotificationPreferences;
 // - вкладка «Настройки»: 2 организации, дизейбл групп при enabled=false, минимальный PATCH,
 //   откат и нотификация при ошибке, состояния loading/error/empty и карточка PushToggle;
-// - вкладка «Лента»: фильтр по организациям (все организации из permissions, скрыт при <2),
-//   передача organization_id в GET /notifications и POST /notifications/read-all;
-// - колокольчик: кнопка «Настройки» → /notifications?tab=settings;
+// - вкладка «Лента»: фильтр по организациям (все организации из permissions, скрыт при 0/1),
+//   смена организации сбрасывает offset → 0, клик по «Прочитать все» передаёт organization_id;
+// - колокольчик: реальный клик по кнопке «Настройки уведомлений» → закрытие + /notifications?tab=settings;
 // - левое меню: секция «Личное» с пунктом «Уведомления» и бейджем, видна без прав кабинета.
 import type { ReactElement, ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -49,21 +49,30 @@ vi.mock('../orgContext', () => ({
 import { dataProvider } from '../providers/dataProvider';
 import { i18nProvider } from '../i18n';
 import { htmlText, silenceServerLayoutEffectWarnings } from '../testing/renderListPage';
-import { NOTIFICATIONS_SETTINGS_PATH } from './model';
+import { NOTIFICATIONS_PATH, NOTIFICATIONS_SETTINGS_PATH } from './model';
 import {
   LISTS_KEY,
+  NOTIFICATIONS_KEY,
   NOTIFICATION_PREFERENCES_KEY,
   UNREAD_COUNT_KEY,
+  executeMarkAllNotificationsRead,
   executePreferenceUpdate,
+  getPreferencesMutationTracker,
 } from './hooks';
 import {
-  createPreferencesMutationTracker,
+  createBellNavigationHandlers,
+  notificationsFeedReducer,
+  resolveActiveOrgFilter,
   type NotificationPreferenceOrg,
   type NotificationPreferencesList,
 } from './preferencesModel';
 import { NotificationPreferenceCard, NotificationSettingsView } from './NotificationSettingsTab';
-import { NotificationsFeedTab, NotificationsPage } from './NotificationsPage';
-import { BellPopoverContent } from './NotificationBell';
+import {
+  NotificationsFeedTab,
+  NotificationsFeedView,
+  NotificationsPage,
+} from './NotificationsPage';
+import { BellPopoverView } from './NotificationBell';
 import { MyMenu } from '../layout/Layout';
 
 silenceServerLayoutEffectWarnings();
@@ -111,7 +120,7 @@ const ORG_OWNER_DISABLED: NotificationPreferenceOrg = {
   },
 };
 
-// Поиск React-элементов в дереве (без jsdom) для проверки обработчиков onChange/onClick.
+// Поиск React-элементов в дереве (без jsdom) для проверки реальных обработчиков onChange/onClick.
 const collectElements = (
   node: ReactNode,
   predicate: (el: ReactElement<Record<string, unknown>>) => boolean,
@@ -369,25 +378,32 @@ describe('Вкладка «Настройки» (NotificationSettingsView и Not
     queryClient.setQueryData<NotificationPreferencesList>(NOTIFICATION_PREFERENCES_KEY, {
       items: [ORG_ADMIN, ORG_OWNER_DISABLED],
     });
-    const tracker = createPreferencesMutationTracker();
+    const tracker = getPreferencesMutationTracker(queryClient);
     const notify = vi.fn();
     const patchPreferences = vi
       .fn()
       .mockResolvedValueOnce({ ...ORG_ADMIN, enabled: false })
       .mockRejectedValueOnce(new Error('Ошибка сохранения'));
 
-    const onToggleOrg = (orgId: string, enabled: boolean) =>
-      void executePreferenceUpdate({ queryClient, tracker, patchPreferences, notify }, orgId, {
-        enabled,
-      });
+    const pendingPromises: Array<Promise<boolean>> = [];
+    const onToggleOrg = (orgId: string, enabled: boolean) => {
+      pendingPromises.push(
+        executePreferenceUpdate({ queryClient, tracker, patchPreferences, notify }, orgId, {
+          enabled,
+        }),
+      );
+    };
     const onToggleGroup = (
       orgId: string,
       group: NotificationPreferenceOrg['available_groups'][number],
       enabled: boolean,
-    ) =>
-      void executePreferenceUpdate({ queryClient, tracker, patchPreferences, notify }, orgId, {
-        groups: { [group]: enabled },
-      });
+    ) => {
+      pendingPromises.push(
+        executePreferenceUpdate({ queryClient, tracker, patchPreferences, notify }, orgId, {
+          groups: { [group]: enabled },
+        }),
+      );
+    };
 
     // Вызываем напрямую функцию карточки и дёргаем onChange у главного Switch и у Switch группы.
     const tree = NotificationPreferenceCard({
@@ -409,8 +425,7 @@ describe('Вкладка «Настройки» (NotificationSettingsView и Not
       target: { checked: boolean };
     }) => void;
     masterOnChange({ target: { checked: false } });
-    await Promise.resolve();
-    await Promise.resolve();
+    await pendingPromises[0];
     expect(patchPreferences).toHaveBeenNthCalledWith(1, 'org-1', { enabled: false });
     expect(
       queryClient.getQueryData<NotificationPreferencesList>(NOTIFICATION_PREFERENCES_KEY)?.items[0]
@@ -428,8 +443,7 @@ describe('Вкладка «Настройки» (NotificationSettingsView и Not
         .groups.subscription,
     ).toBe(true);
 
-    await Promise.resolve();
-    await Promise.resolve();
+    await pendingPromises[1];
     expect(patchPreferences).toHaveBeenNthCalledWith(2, 'org-1', {
       groups: { subscription: true },
     });
@@ -443,7 +457,21 @@ describe('Вкладка «Настройки» (NotificationSettingsView и Not
 });
 
 describe('Страница /notifications: вкладки и вкладка «Лента» с фильтром по организации', () => {
-  it('синхронизируется с ?tab=feed|settings и скрывает фильтр организации при <2 org', () => {
+  it('синхронизируется с ?tab=feed|settings и скрывает фильтр организации при 0 и 1 организации', () => {
+    // 0 организаций — фильтр скрыт.
+    permissionsState.organizations = [];
+    const { html: zeroOrgsHtml } = renderWithAdmin(<NotificationsPage />, {
+      url: '/notifications',
+      seed: (qc) => {
+        qc.setQueryData(
+          [...LISTS_KEY, { limit: 20, offset: 0, unread: false, organization_id: null }],
+          { items: [], total: 0 },
+        );
+      },
+    });
+    expect(zeroOrgsHtml).not.toContain('notifications-org-filter');
+
+    // 1 организация — фильтр скрыт.
     permissionsState.organizations = [
       {
         id: 'org-1',
@@ -459,10 +487,7 @@ describe('Страница /notifications: вкладки и вкладка «Л
       seed: (qc) => {
         qc.setQueryData(
           [...LISTS_KEY, { limit: 20, offset: 0, unread: false, organization_id: null }],
-          {
-            items: [],
-            total: 0,
-          },
+          { items: [], total: 0 },
         );
       },
     });
@@ -484,7 +509,7 @@ describe('Страница /notifications: вкладки и вкладка «Л
     expect(settingsText).not.toContain('Только непрочитанные');
   });
 
-  it('при >=2 организациях (включая employee без прав кабинета) показывает селект и передаёт organization_id в запрос ленты и read-all', async () => {
+  it('при >=2 организациях (включая employee без прав кабинета) показывает селект, сбрасывает offset при смене org и пробрасывает organization_id в «Прочитать все»', async () => {
     const orgs = [
       {
         id: 'org-1',
@@ -557,7 +582,7 @@ describe('Страница /notifications: вкладки и вкладка «Л
     );
     expect(emptyOrgHtml).toMatch(/<button[^>]*disabled=""[^>]*>.*?Прочитать все/);
 
-    // При unreadCount > 0 и пустой текущей странице (например, непрочитанные на другой странице) кнопка активна.
+    // При unreadCount > 0 и пустой текущей странице кнопка активна.
     const { html: hasGlobalUnreadHtml } = renderWithAdmin(
       <NotificationsFeedTab organizations={orgs} initialOrganizationId="org-1" />,
       {
@@ -572,49 +597,128 @@ describe('Страница /notifications: вкладки и вкладка «Л
     );
     expect(hasGlobalUnreadHtml).not.toMatch(/<button[^>]*disabled=""[^>]*>.*?Прочитать все/);
 
-    // Проверяем передачу organization_id в POST /notifications/read-all через dataProvider.
-    fetchMock.mockResolvedValue(jsonResponse({ data: { updated: 1 }, error: null }));
-    await dataProvider.markAllNotificationsRead('org-emp');
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/notifications/read-all?organization_id=org-emp',
-      expect.objectContaining({ method: 'POST' }),
-    );
+    // Интерактивная проверка NotificationsFeedView: смена Select со страницы > 0 сбрасывает
+    // pageIndex → 0 (offset → 0), а реальный клик по «Прочитать все» вызывает markAllNotificationsRead('org-emp').
+    let feedState = { pageIndex: 2, perPage: 20, unreadOnly: false, selectedOrgId: 'org-1' };
+    const markAllSpy = vi.fn().mockResolvedValue({ updated: 1 });
+    const notifySpy = vi.fn();
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+    const markAllPromises: Array<Promise<void>> = [];
+
+    const buildTree = () => {
+      const activeOrgId = resolveActiveOrgFilter(orgs, feedState.selectedOrgId);
+      return NotificationsFeedView({
+        organizations: orgs,
+        activeOrgId,
+        unreadOnly: feedState.unreadOnly,
+        pageIndex: feedState.pageIndex,
+        perPage: feedState.perPage,
+        page: { items: [], total: 60 },
+        isPending: false,
+        isError: false,
+        markAllDisabled: false,
+        orgLabel: () => null,
+        labelRowsPerPage: 'Строк на странице:',
+        formatDisplayedRows: ({ from, to, count }) => `${from}–${to} из ${count}`,
+        onOrgChange: (organizationId) => {
+          feedState = notificationsFeedReducer(feedState, { type: 'setOrg', organizationId });
+        },
+        onUnreadOnlyChange: (unreadOnly) => {
+          feedState = notificationsFeedReducer(feedState, { type: 'setUnreadOnly', unreadOnly });
+        },
+        onMarkAll: () => {
+          markAllPromises.push(
+            executeMarkAllNotificationsRead(
+              { queryClient, markAllNotificationsRead: markAllSpy, notify: notifySpy },
+              activeOrgId || null,
+            ),
+          );
+        },
+        onOpen: vi.fn(),
+        onPageChange: (pageIndex) => {
+          feedState = notificationsFeedReducer(feedState, { type: 'setPageIndex', pageIndex });
+        },
+        onRowsPerPageChange: (perPage) => {
+          feedState = notificationsFeedReducer(feedState, { type: 'setPerPage', perPage });
+        },
+      });
+    };
+
+    const initialTree = buildTree();
+    const selectEl = collectElements(
+      initialTree,
+      (el) => el.props.id === 'notifications-org-filter' && typeof el.props.onChange === 'function',
+    )[0];
+    expect(selectEl).toBeDefined();
+    (selectEl.props.onChange as (e: { target: { value: string } }) => void)({
+      target: { value: 'org-emp' },
+    });
+
+    // Смена организации со страницы 2 сбросила pageIndex → 0 (offset = 0) и выбрала org-emp.
+    expect(feedState.selectedOrgId).toBe('org-emp');
+    expect(feedState.pageIndex).toBe(0);
+    expect(feedState.pageIndex * feedState.perPage).toBe(0);
+
+    // Клик по кнопке «Прочитать все» передаёт выбранный organization_id='org-emp'.
+    const updatedTree = buildTree();
+    const markAllButton = collectElements(
+      updatedTree,
+      (el) => el.props.children === 'Прочитать все' && typeof el.props.onClick === 'function',
+    )[0];
+    expect(markAllButton).toBeDefined();
+    (markAllButton.props.onClick as () => void)();
+    await Promise.all(markAllPromises);
+
+    expect(markAllSpy).toHaveBeenCalledWith('org-emp');
+    expect(notifySpy).toHaveBeenCalledWith('Все уведомления прочитаны', { type: 'info' });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: NOTIFICATIONS_KEY });
   });
 });
 
-describe('Колокольчик (BellPopoverContent): кнопка «Настройки»', () => {
-  it('рендерит иконку настроек и вызывает переход на /notifications?tab=settings', () => {
-    const onSettings = vi.fn();
-    const onAll = vi.fn();
-    const { html } = renderWithAdmin(
-      <BellPopoverContent
-        onOpen={vi.fn()}
-        orgLabel={() => null}
-        onAll={onAll}
-        onSettings={onSettings}
-      />,
-      {
-        seed: (qc) => {
-          qc.setQueryData(
-            [...LISTS_KEY, { limit: 10, offset: 0, unread: false, organization_id: null }],
-            { items: [], total: 0 },
-          );
-        },
-      },
-    );
+describe('Колокольчик (BellPopoverView и createBellNavigationHandlers): кнопка «Настройки»', () => {
+  it('рендерит кнопку «Настройки уведомлений» и реальный клик по ней закрывает popover и переходит на /notifications?tab=settings', () => {
+    const close = vi.fn();
+    const redirect = vi.fn();
+    const nav = createBellNavigationHandlers(close, redirect);
 
+    const viewProps = {
+      page: { items: [], total: 0 },
+      isPending: false,
+      isError: false,
+      onOpen: vi.fn(),
+      orgLabel: () => null,
+      onAll: nav.onAll,
+      onSettings: nav.onSettings,
+    };
+
+    const html = renderToStaticMarkup(<BellPopoverView {...viewProps} />);
     expect(html).toContain('aria-label="Настройки уведомлений"');
+
+    // Находим IconButton в реальном дереве BellPopoverView и вызываем её onClick.
+    const tree = BellPopoverView(viewProps);
+    const settingsButton = collectElements(
+      tree,
+      (el) =>
+        el.props['aria-label'] === 'Настройки уведомлений' &&
+        typeof el.props.onClick === 'function',
+    )[0];
+    expect(settingsButton).toBeDefined();
+    (settingsButton.props.onClick as () => void)();
+
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(redirect).toHaveBeenCalledTimes(1);
+    expect(redirect).toHaveBeenCalledWith(NOTIFICATIONS_SETTINGS_PATH);
     expect(NOTIFICATIONS_SETTINGS_PATH).toBe('/notifications?tab=settings');
 
-    // Проверяем привязку onClick кнопки напрямую в JSX BellPopoverContent.
-    // Имитируем клик через поиск IconButton в результате BellPopoverContent с замоканными хуками:
-    // проверим через onSettings, что переданный колбэк действительно привязан.
-    expect(onSettings).not.toHaveBeenCalled();
-    // В NotificationBell onSettings делает close(); redirect(NOTIFICATIONS_SETTINGS_PATH).
-    // Проверим сам URL-контракт:
-    const parsedUrl = new URL(NOTIFICATIONS_SETTINGS_PATH, 'http://localhost');
-    expect(parsedUrl.pathname).toBe('/notifications');
-    expect(parsedUrl.searchParams.get('tab')).toBe('settings');
+    // Также проверяем кнопку «Все уведомления».
+    const allButton = collectElements(
+      tree,
+      (el) => el.props.children === 'Все уведомления' && typeof el.props.onClick === 'function',
+    )[0];
+    expect(allButton).toBeDefined();
+    (allButton.props.onClick as () => void)();
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(redirect).toHaveBeenLastCalledWith(NOTIFICATIONS_PATH);
   });
 });
 

@@ -1,7 +1,7 @@
 // Страница «Уведомления» (custom route /notifications; checklist_notifications/admin.md §2,
 // notification_preferences/admin.md §3): две вкладки (?tab=feed|settings) — «Лента»
 // (фильтр по организации, «Только непрочитанные», «Прочитать все», пагинация) и «Настройки».
-import { useEffect, useState, type SyntheticEvent } from 'react';
+import { useEffect, useReducer, useState, type SyntheticEvent } from 'react';
 import { Title, usePermissions, useTranslate } from 'react-admin';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -22,7 +22,7 @@ import {
 } from '@mui/material';
 import DoneAllIcon from '@mui/icons-material/DoneAll';
 import type { OrgPermission, Permissions } from '../providers/authProvider';
-import { MAX_NOTIFICATIONS_PAGE } from './model';
+import { MAX_NOTIFICATIONS_PAGE, type AppNotification, type NotificationPage } from './model';
 import {
   useMarkAllNotificationsRead,
   useNotificationOrgLabel,
@@ -34,60 +34,57 @@ import { NotificationFeed } from './NotificationList';
 import { NotificationSettingsTab } from './NotificationSettingsTab';
 import {
   isMarkAllReadDisabled,
+  notificationsFeedReducer,
   parseNotificationsTab,
+  resolveActiveOrgFilter,
   type NotificationsTab,
 } from './preferencesModel';
 
 const PAGE_SIZES = [20, MAX_NOTIFICATIONS_PAGE];
 
-export interface NotificationsFeedTabProps {
+export interface NotificationsFeedViewProps {
   organizations: OrgPermission[];
-  initialOrganizationId?: string;
+  activeOrgId: string;
+  unreadOnly: boolean;
+  pageIndex: number;
+  perPage: number;
+  page: NotificationPage | null;
+  isPending: boolean;
+  isError: boolean;
+  markAllDisabled: boolean;
+  orgLabel: (n: AppNotification) => string | null;
+  labelRowsPerPage: string;
+  formatDisplayedRows: (args: { from: number; to: number; count: number }) => string;
+  onOrgChange: (organizationId: string) => void;
+  onUnreadOnlyChange: (unreadOnly: boolean) => void;
+  onMarkAll: () => void;
+  onOpen: (n: AppNotification) => void;
+  onPageChange: (pageIndex: number) => void;
+  onRowsPerPageChange: (perPage: number) => void;
 }
 
-export const NotificationsFeedTab = ({
+export const NotificationsFeedView = ({
   organizations,
-  initialOrganizationId = '',
-}: NotificationsFeedTabProps) => {
-  const [pageIndex, setPageIndex] = useState(0);
-  const [perPage, setPerPage] = useState(PAGE_SIZES[0]);
-  const [unreadOnly, setUnreadOnly] = useState(false);
-  const [selectedOrgId, setSelectedOrgId] = useState(initialOrganizationId);
-  const [markingAll, setMarkingAll] = useState(false);
-
+  activeOrgId,
+  unreadOnly,
+  pageIndex,
+  perPage,
+  page,
+  isPending,
+  isError,
+  markAllDisabled,
+  orgLabel,
+  labelRowsPerPage,
+  formatDisplayedRows,
+  onOrgChange,
+  onUnreadOnlyChange,
+  onMarkAll,
+  onOpen,
+  onPageChange,
+  onRowsPerPageChange,
+}: NotificationsFeedViewProps) => {
   const showOrgFilter = organizations.length >= 2;
-  const activeOrgId =
-    showOrgFilter && organizations.some((o) => o.id === selectedOrgId) ? selectedOrgId : '';
-
-  const { page, isPending, isError } = useNotificationsPage({
-    limit: perPage,
-    offset: pageIndex * perPage,
-    unread: unreadOnly,
-    organization_id: activeOrgId || null,
-  });
-  // Счётчик опрашивает колокольчик; здесь — только чтение того же кэша.
-  const unreadCount = useUnreadNotificationsCount({ watch: false });
-  const markAllRead = useMarkAllNotificationsRead();
-  const openNotification = useOpenNotification();
-  const orgLabel = useNotificationOrgLabel();
-  const translate = useTranslate();
-
   const total = page?.total ?? 0;
-  // После «Прочитать все» под фильтром непрочитанных страниц становится меньше — не остаёмся
-  // на пустой странице за концом списка.
-  useEffect(() => {
-    const lastPage = Math.max(0, Math.ceil(total / perPage) - 1);
-    if (page && pageIndex > lastPage) setPageIndex(lastPage);
-  }, [page, total, perPage, pageIndex]);
-
-  const hasUnreadOnPage = page?.items.some((n) => !n.is_read) ?? false;
-  const markAllDisabled = isMarkAllReadDisabled({ markingAll, unreadCount, hasUnreadOnPage });
-
-  const handleMarkAll = async () => {
-    setMarkingAll(true);
-    await markAllRead(activeOrgId || null);
-    setMarkingAll(false);
-  };
 
   return (
     <>
@@ -113,10 +110,7 @@ export const NotificationsFeedTab = ({
                 label="Организация"
                 notched
                 displayEmpty
-                onChange={(e) => {
-                  setSelectedOrgId(String(e.target.value));
-                  setPageIndex(0);
-                }}
+                onChange={(e) => onOrgChange(String(e.target.value))}
               >
                 <MenuItem value="">Все организации</MenuItem>
                 {organizations.map((org) => (
@@ -129,22 +123,12 @@ export const NotificationsFeedTab = ({
           )}
           <FormControlLabel
             control={
-              <Switch
-                checked={unreadOnly}
-                onChange={(e) => {
-                  setUnreadOnly(e.target.checked);
-                  setPageIndex(0);
-                }}
-              />
+              <Switch checked={unreadOnly} onChange={(e) => onUnreadOnlyChange(e.target.checked)} />
             }
             label="Только непрочитанные"
           />
         </Stack>
-        <Button
-          startIcon={<DoneAllIcon />}
-          disabled={markAllDisabled}
-          onClick={() => void handleMarkAll()}
-        >
+        <Button startIcon={<DoneAllIcon />} disabled={markAllDisabled} onClick={onMarkAll}>
           Прочитать все
         </Button>
       </Stack>
@@ -155,7 +139,7 @@ export const NotificationsFeedTab = ({
           isError={isError}
           emptyText={unreadOnly ? 'Непрочитанных уведомлений нет' : 'Уведомлений пока нет'}
           orgLabel={orgLabel}
-          onOpen={(n) => void openNotification(n)}
+          onOpen={onOpen}
         />
         {total > 0 && (
           <>
@@ -164,27 +148,99 @@ export const NotificationsFeedTab = ({
               component="div"
               count={total}
               page={pageIndex}
-              onPageChange={(_, next) => setPageIndex(next)}
+              onPageChange={(_, next) => onPageChange(next)}
               rowsPerPage={perPage}
               rowsPerPageOptions={PAGE_SIZES}
-              onRowsPerPageChange={(e) => {
-                setPerPage(Number(e.target.value));
-                setPageIndex(0);
-              }}
+              onRowsPerPageChange={(e) => onRowsPerPageChange(Number(e.target.value))}
               // Подписи — как у списков react-admin (ra-language-russian).
-              labelRowsPerPage={translate('ra.navigation.page_rows_per_page')}
-              labelDisplayedRows={({ from, to, count }) =>
-                translate('ra.navigation.page_range_info', {
-                  offsetBegin: from,
-                  offsetEnd: to,
-                  total: count,
-                })
-              }
+              labelRowsPerPage={labelRowsPerPage}
+              labelDisplayedRows={formatDisplayedRows}
             />
           </>
         )}
       </Card>
     </>
+  );
+};
+
+export interface NotificationsFeedTabProps {
+  organizations: OrgPermission[];
+  initialOrganizationId?: string;
+}
+
+export const NotificationsFeedTab = ({
+  organizations,
+  initialOrganizationId = '',
+}: NotificationsFeedTabProps) => {
+  const [state, dispatch] = useReducer(notificationsFeedReducer, {
+    pageIndex: 0,
+    perPage: PAGE_SIZES[0],
+    unreadOnly: false,
+    selectedOrgId: initialOrganizationId,
+  });
+  const [markingAll, setMarkingAll] = useState(false);
+
+  const activeOrgId = resolveActiveOrgFilter(organizations, state.selectedOrgId);
+
+  const { page, isPending, isError } = useNotificationsPage({
+    limit: state.perPage,
+    offset: state.pageIndex * state.perPage,
+    unread: state.unreadOnly,
+    organization_id: activeOrgId || null,
+  });
+  // Счётчик опрашивает колокольчик; здесь — только чтение того же кэша.
+  const unreadCount = useUnreadNotificationsCount({ watch: false });
+  const markAllRead = useMarkAllNotificationsRead();
+  const openNotification = useOpenNotification();
+  const orgLabel = useNotificationOrgLabel();
+  const translate = useTranslate();
+
+  const total = page?.total ?? 0;
+  // После «Прочитать все» под фильтром непрочитанных страниц становится меньше — не остаёмся
+  // на пустой странице за концом списка.
+  useEffect(() => {
+    const lastPage = Math.max(0, Math.ceil(total / state.perPage) - 1);
+    if (page && state.pageIndex > lastPage) {
+      dispatch({ type: 'setPageIndex', pageIndex: lastPage });
+    }
+  }, [page, total, state.perPage, state.pageIndex]);
+
+  const hasUnreadOnPage = page?.items.some((n) => !n.is_read) ?? false;
+  const markAllDisabled = isMarkAllReadDisabled({ markingAll, unreadCount, hasUnreadOnPage });
+
+  const handleMarkAll = async () => {
+    setMarkingAll(true);
+    await markAllRead(activeOrgId || null);
+    setMarkingAll(false);
+  };
+
+  return (
+    <NotificationsFeedView
+      organizations={organizations}
+      activeOrgId={activeOrgId}
+      unreadOnly={state.unreadOnly}
+      pageIndex={state.pageIndex}
+      perPage={state.perPage}
+      page={page}
+      isPending={isPending}
+      isError={isError}
+      markAllDisabled={markAllDisabled}
+      orgLabel={orgLabel}
+      labelRowsPerPage={translate('ra.navigation.page_rows_per_page')}
+      formatDisplayedRows={({ from, to, count }) =>
+        translate('ra.navigation.page_range_info', {
+          offsetBegin: from,
+          offsetEnd: to,
+          total: count,
+        })
+      }
+      onOrgChange={(organizationId) => dispatch({ type: 'setOrg', organizationId })}
+      onUnreadOnlyChange={(unreadOnly) => dispatch({ type: 'setUnreadOnly', unreadOnly })}
+      onMarkAll={() => void handleMarkAll()}
+      onOpen={(n) => void openNotification(n)}
+      onPageChange={(pageIndex) => dispatch({ type: 'setPageIndex', pageIndex })}
+      onRowsPerPageChange={(perPage) => dispatch({ type: 'setPerPage', perPage })}
+    />
   );
 };
 

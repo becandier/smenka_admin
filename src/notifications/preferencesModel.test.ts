@@ -5,14 +5,20 @@ import {
   createPreferencesMutationTracker,
   groupNotificationPreferences,
   isMarkAllReadDisabled,
+  notificationsFeedReducer,
   orgRoleLabel,
   parseNotificationPreferenceOrg,
   parseNotificationPreferences,
   parseNotificationsTab,
+  resolveActiveOrgFilter,
   type NotificationPreferenceOrg,
   type NotificationPreferencesList,
 } from './preferencesModel';
-import { executePreferenceUpdate, NOTIFICATION_PREFERENCES_KEY } from './hooks';
+import {
+  executePreferenceUpdate,
+  getPreferencesMutationTracker,
+  NOTIFICATION_PREFERENCES_KEY,
+} from './hooks';
 
 const ADMIN_GROUPS = [
   'manager_checklists',
@@ -51,6 +57,12 @@ const makeOrg = (
   },
   ...overrides,
 });
+
+const flushMicrotasks = async () => {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+};
 
 describe('parseNotificationPreferences / parseNotificationPreferenceOrg', () => {
   it('разбирает корректный ответ GET /notifications/preferences и отфильтровывает неизвестные группы', () => {
@@ -186,7 +198,7 @@ describe('groupNotificationPreferences', () => {
   });
 });
 
-describe('вспомогательные функции вкладки, ролей и кнопки «Прочитать все»', () => {
+describe('вспомогательные функции вкладки, ролей, ленты и кнопки «Прочитать все»', () => {
   it('parseNotificationsTab и orgRoleLabel', () => {
     expect(parseNotificationsTab(null)).toBe('feed');
     expect(parseNotificationsTab('feed')).toBe('feed');
@@ -196,6 +208,41 @@ describe('вспомогательные функции вкладки, роле
     expect(orgRoleLabel('owner')).toBe('Владелец');
     expect(orgRoleLabel('admin')).toBe('Администратор');
     expect(orgRoleLabel('employee')).toBe('Сотрудник');
+  });
+
+  it('notificationsFeedReducer сбрасывает pageIndex на 0 при смене организации, unreadOnly и perPage', () => {
+    const start = { pageIndex: 3, perPage: 20, unreadOnly: false, selectedOrgId: '' };
+    expect(notificationsFeedReducer(start, { type: 'setOrg', organizationId: 'org-2' })).toEqual({
+      pageIndex: 0,
+      perPage: 20,
+      unreadOnly: false,
+      selectedOrgId: 'org-2',
+    });
+    expect(notificationsFeedReducer(start, { type: 'setUnreadOnly', unreadOnly: true })).toEqual({
+      pageIndex: 0,
+      perPage: 20,
+      unreadOnly: true,
+      selectedOrgId: '',
+    });
+    expect(notificationsFeedReducer(start, { type: 'setPerPage', perPage: 50 })).toEqual({
+      pageIndex: 0,
+      perPage: 50,
+      unreadOnly: false,
+      selectedOrgId: '',
+    });
+    expect(notificationsFeedReducer(start, { type: 'setPageIndex', pageIndex: 1 })).toEqual({
+      pageIndex: 1,
+      perPage: 20,
+      unreadOnly: false,
+      selectedOrgId: '',
+    });
+  });
+
+  it('resolveActiveOrgFilter возвращает пустую строку при 0/1 org или неизвестном id', () => {
+    expect(resolveActiveOrgFilter([], 'org-1')).toBe('');
+    expect(resolveActiveOrgFilter([{ id: 'org-1' }], 'org-1')).toBe('');
+    expect(resolveActiveOrgFilter([{ id: 'org-1' }, { id: 'org-2' }], 'org-2')).toBe('org-2');
+    expect(resolveActiveOrgFilter([{ id: 'org-1' }, { id: 'org-2' }], 'org-missing')).toBe('');
   });
 
   it('isMarkAllReadDisabled не блокирует ложно при наличии непрочитанных на выборке или unreadCount > 0', () => {
@@ -217,7 +264,7 @@ describe('вспомогательные функции вкладки, роле
   });
 });
 
-describe('applyPreferencePatch и executePreferenceUpdate (оптимистичное обновление, гонки, откат)', () => {
+describe('applyPreferencePatch, трекер мутаций и executePreferenceUpdate', () => {
   it('applyPreferencePatch обновляет enabled и отдельные groups без мутации исходного списка', () => {
     const initial: NotificationPreferencesList = { items: [makeOrg()] };
     const next = applyPreferencePatch(initial, 'org-1', {
@@ -228,13 +275,13 @@ describe('applyPreferencePatch и executePreferenceUpdate (оптимистич�
     expect(initial.items[0].groups.subscription).toBe(true);
   });
 
-  it('параллельные клики по двум разным группам не теряют изменения даже при переупорядочивании ответов', async () => {
+  it('сериализует сетевые PATCH одной организации строго в порядке кликов, сохраняя мгновенный оптимистичный кэш', async () => {
     const queryClient = new QueryClient();
     const initialOrg = makeOrg();
     queryClient.setQueryData<NotificationPreferencesList>(NOTIFICATION_PREFERENCES_KEY, {
       items: [initialOrg],
     });
-    const tracker = createPreferencesMutationTracker();
+    const tracker = getPreferencesMutationTracker(queryClient);
     const notify = vi.fn();
 
     const resolvers: Array<(value: unknown) => void> = [];
@@ -256,14 +303,40 @@ describe('applyPreferencePatch и executePreferenceUpdate (оптимистич�
       { groups: { subscription: false } },
     );
 
-    // Оба клика применены оптимистично сразу.
+    // Оба клика применены оптимистично синхронно.
     const optimistic = queryClient.getQueryData<NotificationPreferencesList>(
       NOTIFICATION_PREFERENCES_KEY,
     );
     expect(optimistic?.items[0].groups.manager_checklists).toBe(false);
     expect(optimistic?.items[0].groups.subscription).toBe(false);
 
-    // Ответ на 2-й запрос пришёл раньше 1-го (с обеими изменениями).
+    // В сеть ушёл только 1-й PATCH; 2-й ждёт его завершения в очереди организации.
+    await flushMicrotasks();
+    expect(patchPreferences).toHaveBeenCalledTimes(1);
+    expect(patchPreferences).toHaveBeenNthCalledWith(1, 'org-1', {
+      groups: { manager_checklists: false },
+    });
+
+    // Завершается 1-й PATCH (сервер ещё не видел 2-й → subscription: true).
+    resolvers[0](
+      makeOrg({
+        groups: { ...initialOrg.groups, manager_checklists: false, subscription: true },
+      }),
+    );
+    await p1;
+    await flushMicrotasks();
+
+    // Оптимистичное subscription: false не мигнуло обратно, и стартовал 2-й PATCH.
+    const between = queryClient.getQueryData<NotificationPreferencesList>(
+      NOTIFICATION_PREFERENCES_KEY,
+    );
+    expect(between?.items[0].groups.manager_checklists).toBe(false);
+    expect(between?.items[0].groups.subscription).toBe(false);
+    expect(patchPreferences).toHaveBeenCalledTimes(2);
+    expect(patchPreferences).toHaveBeenNthCalledWith(2, 'org-1', {
+      groups: { subscription: false },
+    });
+
     resolvers[1](
       makeOrg({
         groups: { ...initialOrg.groups, manager_checklists: false, subscription: false },
@@ -271,15 +344,6 @@ describe('applyPreferencePatch и executePreferenceUpdate (оптимистич�
     );
     await p2;
 
-    // Ответ на 1-й запрос пришёл позже и содержит старое subscription: true.
-    resolvers[0](
-      makeOrg({
-        groups: { ...initialOrg.groups, manager_checklists: false, subscription: true },
-      }),
-    );
-    await p1;
-
-    // Более ранний ответ НЕ затёр изменение subscription из 2-го клика.
     const finalState = queryClient.getQueryData<NotificationPreferencesList>(
       NOTIFICATION_PREFERENCES_KEY,
     );
@@ -288,30 +352,128 @@ describe('applyPreferencePatch и executePreferenceUpdate (оптимистич�
     expect(notify).not.toHaveBeenCalled();
   });
 
-  it('при ошибке PATCH откатывает только провалившееся поле и показывает notify(error)', async () => {
+  it('двойной быстрый клик по одному тумблеру (true → false → true): успех при переупорядочивании ответов', () => {
+    const tracker = createPreferencesMutationTracker();
+    const initial: NotificationPreferencesList = { items: [makeOrg({ enabled: true })] };
+
+    const snap1 = tracker.begin(initial, 'org-1', { enabled: false });
+    const afterClick1 = applyPreferencePatch(initial, 'org-1', { enabled: false });
+    const snap2 = tracker.begin(afterClick1, 'org-1', { enabled: true });
+    const afterClick2 = applyPreferencePatch(afterClick1, 'org-1', { enabled: true });
+    expect(afterClick2.items[0].enabled).toBe(true);
+
+    // Ответ 2-го запроса пришёл раньше 1-го.
+    const afterResp2 = tracker.mergeServerResponse(afterClick2, snap2, makeOrg({ enabled: true }));
+    expect(afterResp2?.items[0].enabled).toBe(false); // snap1 ещё в pending? Нет, проверяем:
+    // В прямом тесте без очереди, пока snap1 не завершён, pending содержит snap1 (false),
+    // а после завершения snap1 (seq=1 < lastConfirmedSeq=2) подтверждённое true из snap2 побеждает!
+    const afterResp1 = tracker.mergeServerResponse(afterResp2, snap1, makeOrg({ enabled: false }));
+    expect(afterResp1?.items[0].enabled).toBe(true);
+  });
+
+  it('двойной быстрый клик по одному тумблеру (true → false → true): двойной сбой в прямом порядке возвращает true', async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData<NotificationPreferencesList>(NOTIFICATION_PREFERENCES_KEY, {
+      items: [makeOrg({ enabled: true })],
+    });
+    const tracker = getPreferencesMutationTracker(queryClient);
+    const notify = vi.fn();
+
+    const patchPreferences = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('500 #1'))
+      .mockRejectedValueOnce(new Error('500 #2'));
+
+    const p1 = executePreferenceUpdate(
+      { queryClient, tracker, patchPreferences, notify },
+      'org-1',
+      { enabled: false },
+    );
+    const p2 = executePreferenceUpdate(
+      { queryClient, tracker, patchPreferences, notify },
+      'org-1',
+      { enabled: true },
+    );
+
+    expect(await p1).toBe(false);
+    expect(await p2).toBe(false);
+
+    // Не залипает в false — возвращается к подтверждённому сервером true.
+    const finalState = queryClient.getQueryData<NotificationPreferencesList>(
+      NOTIFICATION_PREFERENCES_KEY,
+    );
+    expect(finalState?.items[0].enabled).toBe(true);
+    expect(notify).toHaveBeenCalledTimes(2);
+  });
+
+  it('двойной быстрый клик по одному тумблеру (true → false → true): двойной сбой в обратном порядке возвращает true', () => {
+    const tracker = createPreferencesMutationTracker();
+    const initial: NotificationPreferencesList = { items: [makeOrg({ enabled: true })] };
+
+    const snap1 = tracker.begin(initial, 'org-1', { enabled: false });
+    const afterClick1 = applyPreferencePatch(initial, 'org-1', { enabled: false });
+    const snap2 = tracker.begin(afterClick1, 'org-1', { enabled: true });
+    const afterClick2 = applyPreferencePatch(afterClick1, 'org-1', { enabled: true });
+
+    // Сначала откатывается 2-й клик (1-й ещё в полёте → UI показывает false),
+    // затем откатывается 1-й → pending пуст → возврат к confirmedValue = true.
+    const afterRollback2 = tracker.rollback(afterClick2, snap2);
+    expect(afterRollback2?.items[0].enabled).toBe(false);
+
+    const afterRollback1 = tracker.rollback(afterRollback2, snap1);
+    expect(afterRollback1?.items[0].enabled).toBe(true);
+  });
+
+  it('двойной быстрый клик (true → false → true): 1-й успешен, 2-й упал → откат к подтверждённому false', async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData<NotificationPreferencesList>(NOTIFICATION_PREFERENCES_KEY, {
+      items: [makeOrg({ enabled: true })],
+    });
+    const tracker = getPreferencesMutationTracker(queryClient);
+    const notify = vi.fn();
+
+    const patchPreferences = vi
+      .fn()
+      .mockResolvedValueOnce(makeOrg({ enabled: false }))
+      .mockRejectedValueOnce(new Error('Сеть пропала'));
+
+    const p1 = executePreferenceUpdate(
+      { queryClient, tracker, patchPreferences, notify },
+      'org-1',
+      { enabled: false },
+    );
+    const p2 = executePreferenceUpdate(
+      { queryClient, tracker, patchPreferences, notify },
+      'org-1',
+      { enabled: true },
+    );
+
+    expect(await p1).toBe(true);
+    expect(await p2).toBe(false);
+
+    const finalState = queryClient.getQueryData<NotificationPreferencesList>(
+      NOTIFICATION_PREFERENCES_KEY,
+    );
+    expect(finalState?.items[0].enabled).toBe(false);
+    expect(notify).toHaveBeenCalledWith('Сеть пропала', { type: 'error' });
+  });
+
+  it('при ошибке PATCH откатывает только провалившееся поле, не теряя второе успешное поле', async () => {
     const queryClient = new QueryClient();
     const initialOrg = makeOrg();
     queryClient.setQueryData<NotificationPreferencesList>(NOTIFICATION_PREFERENCES_KEY, {
       items: [initialOrg],
     });
-    const tracker = createPreferencesMutationTracker();
+    const tracker = getPreferencesMutationTracker(queryClient);
     const notify = vi.fn();
 
-    let rejectFirst: (err: Error) => void = () => undefined;
-    let resolveSecond: (value: unknown) => void = () => undefined;
     const patchPreferences = vi
       .fn()
-      .mockImplementationOnce(
-        () =>
-          new Promise((_, reject) => {
-            rejectFirst = reject;
-          }),
-      )
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveSecond = resolve;
-          }),
+      .mockRejectedValueOnce(new Error('Сервер недоступен'))
+      .mockResolvedValueOnce(
+        makeOrg({
+          groups: { ...initialOrg.groups, manager_checklists: false, subscription: true },
+        }),
       );
 
     const p1 = executePreferenceUpdate(
@@ -325,18 +487,8 @@ describe('applyPreferencePatch и executePreferenceUpdate (оптимистич�
       { groups: { manager_checklists: false } },
     );
 
-    // Первый запрос упал, второй прошёл успешно.
-    rejectFirst(new Error('Сервер недоступен'));
-    const ok1 = await p1;
-    expect(ok1).toBe(false);
-
-    resolveSecond(
-      makeOrg({
-        groups: { ...initialOrg.groups, manager_checklists: false, subscription: true },
-      }),
-    );
-    const ok2 = await p2;
-    expect(ok2).toBe(true);
+    expect(await p1).toBe(false);
+    expect(await p2).toBe(true);
 
     const finalState = queryClient.getQueryData<NotificationPreferencesList>(
       NOTIFICATION_PREFERENCES_KEY,
@@ -344,5 +496,57 @@ describe('applyPreferencePatch и executePreferenceUpdate (оптимистич�
     expect(finalState?.items[0].groups.subscription).toBe(true);
     expect(finalState?.items[0].groups.manager_checklists).toBe(false);
     expect(notify).toHaveBeenCalledWith('Сервер недоступен', { type: 'error' });
+  });
+
+  it('защита от фонового GET: cancelQueries + applyPendingToList не перезатирают in-flight PATCH, а трекер привязан к QueryClient', async () => {
+    const queryClient = new QueryClient();
+    const otherClient = new QueryClient();
+    const tracker = getPreferencesMutationTracker(queryClient);
+    expect(getPreferencesMutationTracker(queryClient)).toBe(tracker);
+    expect(getPreferencesMutationTracker(otherClient)).not.toBe(tracker);
+
+    const initialOrg = makeOrg({ enabled: true });
+    queryClient.setQueryData<NotificationPreferencesList>(NOTIFICATION_PREFERENCES_KEY, {
+      items: [initialOrg],
+    });
+
+    const cancelSpy = vi.spyOn(queryClient, 'cancelQueries');
+    let resolvePatch: (value: unknown) => void = () => undefined;
+    const patchPreferences = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolvePatch = resolve;
+        }),
+    );
+
+    const pendingPatch = executePreferenceUpdate(
+      { queryClient, tracker, patchPreferences, notify: vi.fn() },
+      'org-1',
+      { enabled: false },
+    );
+    await flushMicrotasks();
+
+    expect(cancelSpy).toHaveBeenCalledWith({ queryKey: NOTIFICATION_PREFERENCES_KEY });
+
+    // Пока PATCH в полёте, приходит фоновый GET со старым enabled=true и свежим subscription=false.
+    const mergedGet = tracker.applyPendingToList({
+      items: [
+        makeOrg({
+          enabled: true,
+          groups: { ...initialOrg.groups, subscription: false },
+        }),
+      ],
+    });
+    // In-flight enabled=false защищено от перезатирания, незатронутое поле приняло свежий GET.
+    expect(mergedGet.items[0].enabled).toBe(false);
+    expect(mergedGet.items[0].groups.subscription).toBe(false);
+
+    resolvePatch(
+      makeOrg({
+        enabled: false,
+        groups: { ...initialOrg.groups, subscription: false },
+      }),
+    );
+    await pendingPatch;
   });
 });

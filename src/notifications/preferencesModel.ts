@@ -1,8 +1,8 @@
 // Личные настройки уведомлений по организациям и группам событий
 // (notification_preferences/admin.md + backend.md). Чистый модуль без React:
 // разбор ответов API, группировка по категориям и логика оптимистичного PATCH
-// с защитой от гонок при параллельных кликах и точным откатом при ошибке.
-import { asRecord, nonEmptyString } from './model';
+// с сериализацией по организации, защитой от фонового GET и точным откатом при ошибке.
+import { asRecord, nonEmptyString, NOTIFICATIONS_PATH, NOTIFICATIONS_SETTINGS_PATH } from './model';
 
 export const NOTIFICATION_GROUPS = [
   'manager_checklists',
@@ -215,20 +215,32 @@ export const applyPreferencePatch = (
   return changed ? { items } : list;
 };
 
-// --- Защита от гонок при параллельных PATCH одной организации ---
-// Каждому затронутому полю (enabled или конкретная группа) назначается монотонный seq.
-// Ответ более раннего запроса не перезаписывает поля, изменённые более поздним кликом,
-// а откат при ошибке возвращает только те поля, которые с тех пор не менялись повторно.
+// --- Защита от гонок, сериализация PATCH по организации и точный откат ---
+// Для каждого поля (enabled или конкретная группа организации) храним:
+// - confirmedValue: последнее подтверждённое сервером значение (инициализируется из кэша,
+//   только когда список pending для этого поля пуст, и обновляется из ответа сервера);
+// - lastConfirmedSeq: максимальный seq подтверждённого сервером ответа;
+// - pending: упорядоченный список активных оптимистичных мутаций [{ seq, value }].
+// Пока pending непуст, эффективное значение поля равно pending[pending.length - 1].value;
+// когда pending опустел, оно равно confirmedValue. Это исключает ложный откат и залипание
+// при быстрых повторных кликах по одному тумблеру (в том числе при двойном сбое в любом
+// порядке) и защищает оптимистичный кэш от перезатирания фоновым GET.
 
 const enabledFieldKey = (orgId: string): string => `${orgId}:enabled`;
 const groupFieldKey = (orgId: string, group: NotificationGroup): string =>
   `${orgId}:group:${group}`;
 
+interface FieldMutationState {
+  confirmedValue: boolean;
+  lastConfirmedSeq: number;
+  pending: Array<{ seq: number; value: boolean }>;
+}
+
 export interface PreferenceMutationSnapshot {
   seq: number;
   organizationId: string;
-  previousEnabled?: boolean;
-  previousGroups: Partial<Record<NotificationGroup, boolean>>;
+  hasEnabled: boolean;
+  groups: NotificationGroup[];
 }
 
 export interface PreferencesMutationTracker {
@@ -237,6 +249,7 @@ export interface PreferencesMutationTracker {
     organizationId: string,
     patch: NotificationPreferencePatch,
   ) => PreferenceMutationSnapshot;
+  enqueue: <T>(organizationId: string, task: () => Promise<T>) => Promise<T>;
   mergeServerResponse: (
     current: NotificationPreferencesList | undefined,
     snapshot: PreferenceMutationSnapshot,
@@ -246,11 +259,55 @@ export interface PreferencesMutationTracker {
     current: NotificationPreferencesList | undefined,
     snapshot: PreferenceMutationSnapshot,
   ) => NotificationPreferencesList | undefined;
+  applyPendingToList: (list: NotificationPreferencesList) => NotificationPreferencesList;
 }
+
+const effectiveFieldValue = (state: FieldMutationState): boolean =>
+  state.pending.length > 0 ? state.pending[state.pending.length - 1].value : state.confirmedValue;
 
 export const createPreferencesMutationTracker = (): PreferencesMutationTracker => {
   let seqCounter = 0;
-  const latestFieldSeq = new Map<string, number>();
+  const fieldStates = new Map<string, FieldMutationState>();
+  const orgQueues = new Map<string, Promise<unknown>>();
+
+  const registerPending = (
+    fieldKey: string,
+    currentValue: boolean,
+    seq: number,
+    nextValue: boolean,
+  ): void => {
+    const existing = fieldStates.get(fieldKey);
+    if (!existing) {
+      fieldStates.set(fieldKey, {
+        confirmedValue: currentValue,
+        lastConfirmedSeq: 0,
+        pending: [{ seq, value: nextValue }],
+      });
+      return;
+    }
+    if (existing.pending.length === 0) {
+      existing.confirmedValue = currentValue;
+    }
+    existing.pending.push({ seq, value: nextValue });
+  };
+
+  const settleFieldSuccess = (fieldKey: string, seq: number, serverValue: boolean): boolean => {
+    const existing = fieldStates.get(fieldKey);
+    if (!existing) return serverValue;
+    existing.pending = existing.pending.filter((item) => item.seq !== seq);
+    if (seq >= existing.lastConfirmedSeq) {
+      existing.confirmedValue = serverValue;
+      existing.lastConfirmedSeq = seq;
+    }
+    return effectiveFieldValue(existing);
+  };
+
+  const settleFieldRollback = (fieldKey: string, seq: number): boolean | undefined => {
+    const existing = fieldStates.get(fieldKey);
+    if (!existing) return undefined;
+    existing.pending = existing.pending.filter((item) => item.seq !== seq);
+    return effectiveFieldValue(existing);
+  };
 
   return {
     begin(current, organizationId, patch) {
@@ -259,81 +316,180 @@ export const createPreferencesMutationTracker = (): PreferencesMutationTracker =
       const snapshot: PreferenceMutationSnapshot = {
         seq,
         organizationId,
-        previousGroups: {},
+        hasEnabled: false,
+        groups: [],
       };
 
       if (patch.enabled !== undefined) {
-        latestFieldSeq.set(enabledFieldKey(organizationId), seq);
-        snapshot.previousEnabled = org?.enabled ?? true;
+        registerPending(enabledFieldKey(organizationId), org?.enabled ?? true, seq, patch.enabled);
+        snapshot.hasEnabled = true;
       }
 
       if (patch.groups) {
         for (const [key, val] of Object.entries(patch.groups)) {
           if (!isNotificationGroup(key) || typeof val !== 'boolean') continue;
-          latestFieldSeq.set(groupFieldKey(organizationId, key), seq);
-          snapshot.previousGroups[key] = org?.groups[key] ?? true;
+          registerPending(groupFieldKey(organizationId, key), org?.groups[key] ?? true, seq, val);
+          snapshot.groups.push(key);
         }
       }
 
       return snapshot;
     },
 
-    mergeServerResponse(current, snapshot, serverOrg) {
-      if (!current) return { items: [serverOrg] };
-      const orgId = serverOrg.organization_id;
-      const items = current.items.map((existing) => {
-        if (existing.organization_id !== orgId) return existing;
-
-        const enabledSeq = latestFieldSeq.get(enabledFieldKey(orgId)) ?? 0;
-        const enabled = enabledSeq > snapshot.seq ? existing.enabled : serverOrg.enabled;
-
-        const groups: Partial<Record<NotificationGroup, boolean>> = {};
-        for (const group of serverOrg.available_groups) {
-          const gSeq = latestFieldSeq.get(groupFieldKey(orgId, group)) ?? 0;
-          const existingVal = existing.groups[group];
-          groups[group] =
-            gSeq > snapshot.seq && existingVal !== undefined
-              ? existingVal
-              : (serverOrg.groups[group] ?? true);
-        }
-
-        return {
-          ...serverOrg,
-          enabled,
-          groups,
-        };
+    enqueue<T>(organizationId: string, task: () => Promise<T>): Promise<T> {
+      const prev = orgQueues.get(organizationId) ?? Promise.resolve();
+      const run = prev.catch(() => undefined).then(task);
+      const tail = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      orgQueues.set(organizationId, tail);
+      void tail.then(() => {
+        if (orgQueues.get(organizationId) === tail) orgQueues.delete(organizationId);
       });
+      return run;
+    },
+
+    mergeServerResponse(current, snapshot, serverOrg) {
+      const orgId = serverOrg.organization_id;
+      const enabled = settleFieldSuccess(enabledFieldKey(orgId), snapshot.seq, serverOrg.enabled);
+      const returnedGroups = new Set<NotificationGroup>(serverOrg.available_groups);
+      for (const group of snapshot.groups) {
+        if (!returnedGroups.has(group)) {
+          settleFieldRollback(groupFieldKey(orgId, group), snapshot.seq);
+        }
+      }
+      const groups: Partial<Record<NotificationGroup, boolean>> = {};
+      for (const group of serverOrg.available_groups) {
+        groups[group] = settleFieldSuccess(
+          groupFieldKey(orgId, group),
+          snapshot.seq,
+          serverOrg.groups[group] ?? true,
+        );
+      }
+
+      const mergedOrg: NotificationPreferenceOrg = {
+        ...serverOrg,
+        enabled,
+        groups,
+      };
+
+      if (!current) return { items: [mergedOrg] };
+      const items = current.items.map((existing) =>
+        existing.organization_id === orgId ? mergedOrg : existing,
+      );
       return { items };
     },
 
     rollback(current, snapshot) {
-      if (!current) return current;
       const orgId = snapshot.organizationId;
       const rollbackPatch: NotificationPreferencePatch = {};
 
-      if (
-        snapshot.previousEnabled !== undefined &&
-        latestFieldSeq.get(enabledFieldKey(orgId)) === snapshot.seq
-      ) {
-        rollbackPatch.enabled = snapshot.previousEnabled;
+      if (snapshot.hasEnabled) {
+        const nextEnabled = settleFieldRollback(enabledFieldKey(orgId), snapshot.seq);
+        if (nextEnabled !== undefined) rollbackPatch.enabled = nextEnabled;
       }
 
       const rollbackGroups: Partial<Record<NotificationGroup, boolean>> = {};
       let hasGroupRollback = false;
-      for (const [key, prevVal] of Object.entries(snapshot.previousGroups)) {
-        if (!isNotificationGroup(key) || typeof prevVal !== 'boolean') continue;
-        if (latestFieldSeq.get(groupFieldKey(orgId, key)) === snapshot.seq) {
-          rollbackGroups[key] = prevVal;
+      for (const group of snapshot.groups) {
+        const nextVal = settleFieldRollback(groupFieldKey(orgId, group), snapshot.seq);
+        if (nextVal !== undefined) {
+          rollbackGroups[group] = nextVal;
           hasGroupRollback = true;
         }
       }
       if (hasGroupRollback) rollbackPatch.groups = rollbackGroups;
 
+      if (!current) return current;
       if (rollbackPatch.enabled === undefined && !rollbackPatch.groups) return current;
       return applyPreferencePatch(current, orgId, rollbackPatch);
     },
+
+    applyPendingToList(list) {
+      let listChanged = false;
+      const items = list.items.map((org) => {
+        const orgId = org.organization_id;
+        let orgChanged = false;
+
+        let enabled = org.enabled;
+        const enabledState = fieldStates.get(enabledFieldKey(orgId));
+        if (enabledState) {
+          if (enabledState.pending.length > 0) {
+            const pendingEnabled = effectiveFieldValue(enabledState);
+            if (pendingEnabled !== enabled) {
+              enabled = pendingEnabled;
+              orgChanged = true;
+            }
+          } else {
+            enabledState.confirmedValue = org.enabled;
+          }
+        }
+
+        let groups = org.groups;
+        for (const group of org.available_groups) {
+          const gState = fieldStates.get(groupFieldKey(orgId, group));
+          if (!gState) continue;
+          const serverVal = org.groups[group] ?? true;
+          if (gState.pending.length > 0) {
+            const pendingVal = effectiveFieldValue(gState);
+            if (pendingVal !== serverVal) {
+              if (groups === org.groups) groups = { ...org.groups };
+              groups[group] = pendingVal;
+              orgChanged = true;
+            }
+          } else {
+            gState.confirmedValue = serverVal;
+          }
+        }
+
+        if (!orgChanged) return org;
+        listChanged = true;
+        return { ...org, enabled, groups };
+      });
+      return listChanged ? { items } : list;
+    },
   };
 };
+
+// --- Состояние вкладки «Лента» (чистые хелперы для фильтра и пагинации) ---
+
+export interface NotificationsFeedState {
+  pageIndex: number;
+  perPage: number;
+  unreadOnly: boolean;
+  selectedOrgId: string;
+}
+
+export type NotificationsFeedAction =
+  | { type: 'setOrg'; organizationId: string }
+  | { type: 'setUnreadOnly'; unreadOnly: boolean }
+  | { type: 'setPageIndex'; pageIndex: number }
+  | { type: 'setPerPage'; perPage: number };
+
+export const notificationsFeedReducer = (
+  state: NotificationsFeedState,
+  action: NotificationsFeedAction,
+): NotificationsFeedState => {
+  switch (action.type) {
+    case 'setOrg':
+      return { ...state, selectedOrgId: action.organizationId, pageIndex: 0 };
+    case 'setUnreadOnly':
+      return { ...state, unreadOnly: action.unreadOnly, pageIndex: 0 };
+    case 'setPageIndex':
+      return { ...state, pageIndex: action.pageIndex };
+    case 'setPerPage':
+      return { ...state, perPage: action.perPage, pageIndex: 0 };
+  }
+};
+
+export const resolveActiveOrgFilter = (
+  organizations: ReadonlyArray<{ id: string }>,
+  selectedOrgId: string,
+): string =>
+  organizations.length >= 2 && organizations.some((o) => o.id === selectedOrgId)
+    ? selectedOrgId
+    : '';
 
 // Вспомогательная чистая функция: стоит ли дизейблить кнопку «Прочитать все» на ленте.
 // При выбранной организации не блокируется ложно, если на текущей выборке есть непрочитанные
@@ -343,3 +499,17 @@ export const isMarkAllReadDisabled = (params: {
   unreadCount: number | null;
   hasUnreadOnPage: boolean;
 }): boolean => params.markingAll || (params.unreadCount === 0 && !params.hasUnreadOnPage);
+
+export const createBellNavigationHandlers = (
+  close: () => void,
+  redirect: (path: string) => void,
+) => ({
+  onAll: () => {
+    close();
+    redirect(NOTIFICATIONS_PATH);
+  },
+  onSettings: () => {
+    close();
+    redirect(NOTIFICATIONS_SETTINGS_PATH);
+  },
+});

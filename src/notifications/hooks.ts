@@ -1,8 +1,13 @@
 // Хуки ленты уведомлений (checklist_notifications/admin.md, §2). Запросы — через
 // useDataProvider (обёртка react-admin разлогинит на 401), кэш — общий QueryClient, чтобы
 // колокольчик, popover и страница «Уведомления» видели одни и те же данные.
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useRef } from 'react';
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import { useDataProvider, useNotify, usePermissions } from 'react-admin';
 import { useCurrentOrg } from '../orgContext';
 import type { Permissions } from '../providers/authProvider';
@@ -114,6 +119,26 @@ export const useNotificationsPage = (query: {
 };
 
 // «Прочитать все» (POST /notifications/read-all[?organization_id=...]).
+export interface MarkAllNotificationsReadDeps {
+  queryClient: QueryClient;
+  markAllNotificationsRead: (organizationId?: string) => Promise<unknown>;
+  notify: (message: string, options?: { type?: 'error' | 'info' | 'success' | 'warning' }) => void;
+}
+
+export const executeMarkAllNotificationsRead = async (
+  deps: MarkAllNotificationsReadDeps,
+  organizationId?: string | null,
+): Promise<void> => {
+  try {
+    await deps.markAllNotificationsRead(organizationId || undefined);
+    deps.notify('Все уведомления прочитаны', { type: 'info' });
+  } catch (e) {
+    deps.notify(errorMessage(e, 'Не удалось отметить уведомления прочитанными'), { type: 'error' });
+  } finally {
+    void deps.queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
+  }
+};
+
 export const useMarkAllNotificationsRead = (): ((
   organizationId?: string | null,
 ) => Promise<void>) => {
@@ -121,21 +146,36 @@ export const useMarkAllNotificationsRead = (): ((
   const notify = useNotify();
   const queryClient = useQueryClient();
   return useCallback(
-    async (organizationId?: string | null) => {
-      try {
-        await dataProvider.markAllNotificationsRead(organizationId || undefined);
-        notify('Все уведомления прочитаны', { type: 'info' });
-      } catch (e) {
-        notify(errorMessage(e, 'Не удалось отметить уведомления прочитанными'), { type: 'error' });
-      } finally {
-        void queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
-      }
-    },
+    (organizationId?: string | null) =>
+      executeMarkAllNotificationsRead(
+        {
+          queryClient,
+          markAllNotificationsRead: (orgId) => dataProvider.markAllNotificationsRead(orgId),
+          notify,
+        },
+        organizationId,
+      ),
     [dataProvider, notify, queryClient],
   );
 };
 
 // --- Настройки уведомлений по организациям (notification_preferences/admin.md) ---
+
+// Привязываем трекер мутаций и очередь PATCH-запросов к экземпляру QueryClient:
+// переживает переключение вкладок «Настройки → Лента → Настройки» и остаётся
+// полностью изолированным на каждый `new QueryClient()` в тестах.
+const trackersByClient = new WeakMap<QueryClient, PreferencesMutationTracker>();
+
+export const getPreferencesMutationTracker = (
+  queryClient: QueryClient,
+): PreferencesMutationTracker => {
+  let tracker = trackersByClient.get(queryClient);
+  if (!tracker) {
+    tracker = createPreferencesMutationTracker();
+    trackersByClient.set(queryClient, tracker);
+  }
+  return tracker;
+};
 
 export interface NotificationPreferencesState {
   data: NotificationPreferencesList | null;
@@ -146,10 +186,14 @@ export interface NotificationPreferencesState {
 
 export const useNotificationPreferences = (): NotificationPreferencesState => {
   const dataProvider = useDataProvider();
+  const queryClient = useQueryClient();
+  const tracker = getPreferencesMutationTracker(queryClient);
   const { data, status, refetch } = useQuery({
     queryKey: NOTIFICATION_PREFERENCES_KEY,
     queryFn: async () =>
-      parseNotificationPreferences(await dataProvider.getNotificationPreferences()),
+      tracker.applyPendingToList(
+        parseNotificationPreferences(await dataProvider.getNotificationPreferences()),
+      ),
     retry: 1,
   });
   return {
@@ -160,10 +204,13 @@ export const useNotificationPreferences = (): NotificationPreferencesState => {
   };
 };
 
-// Оптимистичное сохранение PATCH /notifications/preferences/{organization_id} с защитой от
-// гонок параллельных кликов и откатом к прежнему состоянию + нотификацией при ошибке.
+// Оптимистичное сохранение PATCH /notifications/preferences/{organization_id}:
+// - отменяет летящий фоновый GET (чтобы не перезатёр оптимистичный кэш);
+// - синхронно обновляет кэш React Query;
+// - сериализует сетевые PATCH-запросы для одной организации в порядке кликов;
+// - откатывает к последнему подтверждённому значению сервера + показывает notify при ошибке.
 export interface PreferenceUpdateDeps {
-  queryClient: ReturnType<typeof useQueryClient>;
+  queryClient: QueryClient;
   tracker: PreferencesMutationTracker;
   patchPreferences: (
     organizationId: string,
@@ -177,6 +224,8 @@ export const executePreferenceUpdate = async (
   organizationId: string,
   patch: NotificationPreferencePatch,
 ): Promise<boolean> => {
+  void deps.queryClient.cancelQueries({ queryKey: NOTIFICATION_PREFERENCES_KEY });
+
   const current = deps.queryClient.getQueryData<NotificationPreferencesList>(
     NOTIFICATION_PREFERENCES_KEY,
   );
@@ -188,15 +237,22 @@ export const executePreferenceUpdate = async (
   );
 
   try {
-    const raw = await deps.patchPreferences(organizationId, patch);
+    const raw = await deps.tracker.enqueue(organizationId, () =>
+      deps.patchPreferences(organizationId, patch),
+    );
     const parsed = parseNotificationPreferenceOrg(raw);
     if (parsed) {
       deps.queryClient.setQueryData<NotificationPreferencesList | undefined>(
         NOTIFICATION_PREFERENCES_KEY,
         (prev) => deps.tracker.mergeServerResponse(prev, snapshot, parsed),
       );
+      return true;
     }
-    return true;
+    deps.queryClient.setQueryData<NotificationPreferencesList | undefined>(
+      NOTIFICATION_PREFERENCES_KEY,
+      (prev) => deps.tracker.rollback(prev, snapshot),
+    );
+    return false;
   } catch (e) {
     deps.queryClient.setQueryData<NotificationPreferencesList | undefined>(
       NOTIFICATION_PREFERENCES_KEY,
@@ -214,7 +270,7 @@ export const useUpdateNotificationPreferences = (): ((
   const dataProvider = useDataProvider();
   const notify = useNotify();
   const queryClient = useQueryClient();
-  const [tracker] = useState(createPreferencesMutationTracker);
+  const tracker = getPreferencesMutationTracker(queryClient);
 
   return useCallback(
     (organizationId: string, patch: NotificationPreferencePatch) =>

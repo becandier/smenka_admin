@@ -17,12 +17,8 @@ import {
 } from '@mui/material';
 import NotificationsIcon from '@mui/icons-material/Notifications';
 import SettingsIcon from '@mui/icons-material/Settings';
-import {
-  BELL_PREVIEW_LIMIT,
-  NOTIFICATIONS_PATH,
-  NOTIFICATIONS_SETTINGS_PATH,
-  type AppNotification,
-} from './model';
+import { BELL_PREVIEW_LIMIT, type AppNotification, type NotificationPage } from './model';
+import { createBellNavigationHandlers } from './preferencesModel';
 import {
   useNotificationOrgLabel,
   useNotificationsPage,
@@ -33,6 +29,64 @@ import { NotificationFeed } from './NotificationList';
 import { PushToggle } from '../push/PushToggle';
 
 const PREVIEW_QUERY = { limit: BELL_PREVIEW_LIMIT, offset: 0, unread: false };
+
+export interface BellPopoverViewProps {
+  page: NotificationPage | null;
+  isPending: boolean;
+  isError: boolean;
+  onOpen: (n: AppNotification) => void;
+  orgLabel: (n: AppNotification) => string | null;
+  onAll: () => void;
+  onSettings: () => void;
+}
+
+export const BellPopoverView = ({
+  page,
+  isPending,
+  isError,
+  onOpen,
+  orgLabel,
+  onAll,
+  onSettings,
+}: BellPopoverViewProps) => (
+  <>
+    <Stack
+      direction="row"
+      alignItems="center"
+      justifyContent="space-between"
+      sx={{ pl: 2, pr: 1, py: 1 }}
+    >
+      <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+        Уведомления
+      </Typography>
+      <Tooltip title="Настройки уведомлений">
+        <IconButton size="small" aria-label="Настройки уведомлений" onClick={onSettings}>
+          <SettingsIcon fontSize="small" />
+        </IconButton>
+      </Tooltip>
+    </Stack>
+    <Divider />
+    <Box sx={{ maxHeight: '60vh', overflowY: 'auto' }}>
+      <NotificationFeed
+        page={page}
+        isPending={isPending}
+        isError={isError}
+        emptyText="Уведомлений пока нет"
+        orgLabel={orgLabel}
+        onOpen={onOpen}
+        dense
+      />
+    </Box>
+    {/* Push в этом браузере (web_push); скрыт, если push недоступен. */}
+    <PushToggle />
+    <Divider />
+    <Box sx={{ p: 1, textAlign: 'center' }}>
+      <Button size="small" onClick={onAll}>
+        Все уведомления
+      </Button>
+    </Box>
+  </>
+);
 
 export interface BellPopoverContentProps {
   onOpen: (n: AppNotification) => void;
@@ -51,43 +105,15 @@ export const BellPopoverContent = ({
 }: BellPopoverContentProps) => {
   const { page, isPending, isError } = useNotificationsPage(PREVIEW_QUERY);
   return (
-    <>
-      <Stack
-        direction="row"
-        alignItems="center"
-        justifyContent="space-between"
-        sx={{ pl: 2, pr: 1, py: 1 }}
-      >
-        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-          Уведомления
-        </Typography>
-        <Tooltip title="Настройки уведомлений">
-          <IconButton size="small" aria-label="Настройки уведомлений" onClick={onSettings}>
-            <SettingsIcon fontSize="small" />
-          </IconButton>
-        </Tooltip>
-      </Stack>
-      <Divider />
-      <Box sx={{ maxHeight: '60vh', overflowY: 'auto' }}>
-        <NotificationFeed
-          page={page}
-          isPending={isPending}
-          isError={isError}
-          emptyText="Уведомлений пока нет"
-          orgLabel={orgLabel}
-          onOpen={onOpen}
-          dense
-        />
-      </Box>
-      {/* Push в этом браузере (web_push); скрыт, если push недоступен. */}
-      <PushToggle />
-      <Divider />
-      <Box sx={{ p: 1, textAlign: 'center' }}>
-        <Button size="small" onClick={onAll}>
-          Все уведомления
-        </Button>
-      </Box>
-    </>
+    <BellPopoverView
+      page={page}
+      isPending={isPending}
+      isError={isError}
+      onOpen={onOpen}
+      orgLabel={orgLabel}
+      onAll={onAll}
+      onSettings={onSettings}
+    />
   );
 };
 
@@ -101,6 +127,7 @@ export const NotificationBell = () => {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const close = () => setAnchor(null);
   const label = count > 0 ? `Уведомления: ${count} непрочитанных` : 'Уведомления';
+  const nav = createBellNavigationHandlers(close, (path) => redirect(path));
 
   const open = async (n: AppNotification) => {
     const target = await openNotification(n);
@@ -139,14 +166,8 @@ export const NotificationBell = () => {
           <BellPopoverContent
             onOpen={(n) => void open(n)}
             orgLabel={orgLabel}
-            onAll={() => {
-              close();
-              redirect(NOTIFICATIONS_PATH);
-            }}
-            onSettings={() => {
-              close();
-              redirect(NOTIFICATIONS_SETTINGS_PATH);
-            }}
+            onAll={nav.onAll}
+            onSettings={nav.onSettings}
           />
         )}
       </Popover>
