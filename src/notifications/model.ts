@@ -22,8 +22,9 @@ export interface NotificationPage {
   total: number;
 }
 
-// Страница «Уведомления» (custom route, вход — через колокольчик).
+// Страница «Уведомления» (custom route, вход — через левое меню и колокольчик).
 export const NOTIFICATIONS_PATH = '/notifications';
+export const NOTIFICATIONS_SETTINGS_PATH = '/notifications?tab=settings';
 
 // Бэк: limit 1..50 (Query(le=50)).
 export const MAX_NOTIFICATIONS_PAGE = 50;

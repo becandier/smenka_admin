@@ -49,10 +49,13 @@ import CreditCardIcon from '@mui/icons-material/CreditCard';
 import PaymentsIcon from '@mui/icons-material/Payments';
 import WorkspacePremiumIcon from '@mui/icons-material/WorkspacePremium';
 import ManageAccountsIcon from '@mui/icons-material/ManageAccounts';
+import NotificationsIcon from '@mui/icons-material/Notifications';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { OrgSwitcher } from '../components/OrgSwitcher';
 import { NotificationBell } from '../notifications/NotificationBell';
+import { useUnreadNotificationsCount } from '../notifications/hooks';
+import { NOTIFICATIONS_PATH } from '../notifications/model';
 import { OAUTH_LOGIN_ENABLED } from '../config';
 import { useCurrentOrg } from '../orgContext';
 import { useOrgAccess } from '../utils/useOrgAccess';
@@ -269,7 +272,23 @@ const OvertimeMenuItem = () => {
   );
 };
 
-const MyMenu = () => {
+// Пункт меню «Уведомления» в секции «Личное» (notification_preferences/admin.md, §1):
+// бейдж читается из того же кэша, который опрашивает колокольчик (watch: false — без
+// дублирования поллинга). Виден любому вошедшему пользователю независимо от orgOpen/прав.
+export const NotificationsMenuItem = () => {
+  const count = useUnreadNotificationsCount({ watch: false }) ?? 0;
+  const icon =
+    count > 0 ? (
+      <Badge badgeContent={count} color="error" max={99}>
+        <NotificationsIcon />
+      </Badge>
+    ) : (
+      <NotificationsIcon />
+    );
+  return <Menu.Item to={NOTIFICATIONS_PATH} primaryText="Уведомления" leftIcon={icon} />;
+};
+
+export const MyMenu = () => {
   const { permissions } = usePermissions<Permissions>();
   const { org } = useCurrentOrg();
   const [sidebarOpen] = useSidebarState();
@@ -625,6 +644,17 @@ const MyMenu = () => {
           )}
         </>
       )}
+
+      {/* 4. Личное — уведомления текущего пользователя (notification_preferences/admin.md §1).
+          Виден любому вошедшему пользователю независимо от выбранной организации, orgOpen и
+          access_profiles. */}
+      {(showPlatform || showOps || showOrg) && <Divider sx={{ my: 1.5 }} />}
+      {sidebarOpen && (
+        <ListSubheader disableSticky sx={groupSx}>
+          Личное
+        </ListSubheader>
+      )}
+      <NotificationsMenuItem />
     </Menu>
   );
 };

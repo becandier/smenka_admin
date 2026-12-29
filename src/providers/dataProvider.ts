@@ -1634,25 +1634,49 @@ export const dataProvider: DataProvider = {
   // --- Кастомные методы (вызываются через useDataProvider) ---
   getPlatformStats: () => request('/admin/stats'),
 
-  // --- Уведомления текущего пользователя (notifications; checklist_notifications/admin.md) ---
+  // --- Уведомления текущего пользователя (notifications; checklist_notifications/admin.md,
+  // notification_preferences/admin.md) ---
   // Адресат — сам пользователь, организация в пути не нужна. Ответы сырые: форму проверяют
-  // парсеры src/notifications/model.ts (после разлогина обёртка useDataProvider отдаёт заглушку).
-  getNotifications: (query: { limit: number; offset: number; unread?: boolean }) => {
+  // парсеры src/notifications/model.ts и preferencesModel.ts (после разлогина обёртка
+  // useDataProvider отдаёт заглушку).
+  getNotifications: (query: {
+    limit: number;
+    offset: number;
+    unread?: boolean;
+    organization_id?: string | null;
+  }) => {
     const search = new URLSearchParams({
       limit: String(query.limit),
       offset: String(query.offset),
     });
     if (query.unread) search.set('unread', 'true');
+    if (query.organization_id) search.set('organization_id', query.organization_id);
     return request(`/notifications?${search.toString()}`);
   },
-  getUnreadNotificationsCount: () => request('/notifications/unread-count'),
+  getUnreadNotificationsCount: (organizationId?: string | null) => {
+    const query = organizationId ? `?organization_id=${encodeURIComponent(organizationId)}` : '';
+    return request(`/notifications/unread-count${query}`);
+  },
   markNotificationRead: (notificationId: string) =>
     request(`/notifications/${encodeURIComponent(notificationId)}/read`, { method: 'POST' }),
-  markAllNotificationsRead: () => request('/notifications/read-all', { method: 'POST' }),
+  markAllNotificationsRead: (organizationId?: string | null) => {
+    const query = organizationId ? `?organization_id=${encodeURIComponent(organizationId)}` : '';
+    return request(`/notifications/read-all${query}`, { method: 'POST' });
+  },
   // Одно уведомление — открыть его по нажатию на push (web_push/backend.md). Чужое или
   // несуществующее — 404 NOTIFICATION_NOT_FOUND.
   getNotification: (notificationId: string) =>
     request(`/notifications/${encodeURIComponent(notificationId)}`),
+  // Личные настройки уведомлений по организациям (notification_preferences/backend.md).
+  getNotificationPreferences: () => request('/notifications/preferences'),
+  updateNotificationPreferences: (
+    organizationId: string,
+    body: { enabled?: boolean; groups?: Record<string, boolean> },
+  ) =>
+    request(`/notifications/preferences/${encodeURIComponent(organizationId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
 
   // --- Push-уведомления в браузере (web_push/backend.md, «API»; разбор — src/push/model.ts) ---
   getPushConfig: () => request('/push/config'),
@@ -1961,15 +1985,22 @@ export const dataProvider: DataProvider = {
   // возвращает график к базовым временам для всех дней.
   setScheduleWeeklyRules: (
     scheduleId: string,
-    rules: { weekday: number; is_enabled: boolean; start_time: string | null; end_time: string | null }[],
+    rules: {
+      weekday: number;
+      is_enabled: boolean;
+      start_time: string | null;
+      end_time: string | null;
+    }[],
   ) =>
     request(`${orgBase()}/work-schedules/${scheduleId}/weekly-rules`, {
       method: 'PUT',
-      body: JSON.stringify({ rules: rules.map((rule) => ({
-        ...rule,
-        start_time: rule.is_enabled ? rule.start_time : null,
-        end_time: rule.is_enabled ? rule.end_time : null,
-      })) }),
+      body: JSON.stringify({
+        rules: rules.map((rule) => ({
+          ...rule,
+          start_time: rule.is_enabled ? rule.start_time : null,
+          end_time: rule.is_enabled ? rule.end_time : null,
+        })),
+      }),
     }),
   // Личные переопределения сотрудника: контракт бэка заменяет ВЕСЬ список переопределений
   // сотрудника по ВСЕМ графикам сразу (PUT .../members/{user_id}/schedule-overrides), в отличие
