@@ -411,19 +411,31 @@ const MANUAL_SHIFT_ERROR_MESSAGES: Record<string, string> = {
   FORBIDDEN: 'Нет прав на это действие',
 };
 
+const nonEmptyBodyMessage = (error: HttpError): string | null => {
+  const raw = error.body?.message;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return trimmed !== '' ? trimmed : null;
+};
+
 export const manualShiftErrorMessage = (error: unknown, fallback = 'Ошибка'): string => {
   const code = error instanceof HttpError ? error.body?.code : undefined;
+  if (error instanceof HttpError && code === 'SHIFT_OVERLAP') {
+    return nonEmptyBodyMessage(error) ?? MANUAL_SHIFT_ERROR_MESSAGES.SHIFT_OVERLAP;
+  }
   if (code && MANUAL_SHIFT_ERROR_MESSAGES[code]) return MANUAL_SHIFT_ERROR_MESSAGES[code];
   if (error instanceof Error && error.message) return error.message;
   return fallback;
 };
 
 // Отдельный текст для SHIFT_OVERLAP при восстановлении удалённой смены (admin.md §3.1):
-// та же ошибка, что и при создании/правке, но причина другая — за время «удалённости»
-// на этот интервал завели другую смену.
+// если бэк прислал детальное сообщение с интервалом конфликтующей смены — показываем его,
+// иначе фолбэк про другую смену, заведённую за время «удалённости».
 export const restoreErrorMessage = (error: unknown, fallback = 'Ошибка'): string => {
   const code = error instanceof HttpError ? error.body?.code : undefined;
-  if (code === 'SHIFT_OVERLAP') return 'На это время уже заведена другая смена';
+  if (error instanceof HttpError && code === 'SHIFT_OVERLAP') {
+    return nonEmptyBodyMessage(error) ?? 'На это время уже заведена другая смена';
+  }
   return manualShiftErrorMessage(error, fallback);
 };
 
