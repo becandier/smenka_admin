@@ -25,6 +25,11 @@ import { addDaysToDay, formatDayRu, utcIsoToZonedParts, zonedWallTimeToUtcIso } 
 import { formatDuration, manualShiftErrorMessage, restoreErrorMessage } from '../utils/format';
 import { formatMemberNameFlat } from '../utils/memberName';
 import { useOrgTimezone } from '../utils/useOrgTimezone';
+import {
+  buildEditOverlapError,
+  clearEditOverlapError,
+  type EditFormErrors,
+} from './manualShiftErrors';
 
 // Ручные смены (manual_time_entry): диалоги создания/правки/завершения/удаления/восстановления
 // + чипы-пометки строки списка. Композиция карточек Show-страницы («Смена»/«Ручные правки») —
@@ -208,6 +213,7 @@ interface CreateFormErrors {
   date?: string;
   start?: string;
   end?: string;
+  overlap?: string;
 }
 
 interface CreateResultRow {
@@ -308,8 +314,7 @@ export const ManualShiftCreateDialog = ({
         else if (Object.keys(fieldErrors).length === 0)
           notify(e?.message ?? 'Некорректные данные', { type: 'error' });
       } else if (code === 'SHIFT_OVERLAP') {
-        const message = manualShiftErrorMessage(e);
-        setErrors({ start: message, end: message });
+        setErrors({ overlap: manualShiftErrorMessage(e) });
       } else if (code === 'MEMBER_NOT_FOUND') {
         setErrors({ employee: manualShiftErrorMessage(e) });
       } else {
@@ -378,6 +383,9 @@ export const ManualShiftCreateDialog = ({
     );
   }
 
+  const clearCreateOverlapError = () =>
+    setErrors((prev) => (prev.overlap ? { ...prev, overlap: undefined } : prev));
+
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle>Добавить смену</DialogTitle>
@@ -408,7 +416,10 @@ export const ManualShiftCreateDialog = ({
               label="Дата"
               InputLabelProps={{ shrink: true }}
               value={date}
-              onChange={(e) => setDate(e.target.value)}
+              onChange={(e) => {
+                setDate(e.target.value);
+                clearCreateOverlapError();
+              }}
               error={Boolean(errors.date)}
               helperText={errors.date}
               sx={{ flex: 1 }}
@@ -419,8 +430,11 @@ export const ManualShiftCreateDialog = ({
               label="Начало"
               InputLabelProps={{ shrink: true }}
               value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
-              error={Boolean(errors.start)}
+              onChange={(e) => {
+                setStartTime(e.target.value);
+                clearCreateOverlapError();
+              }}
+              error={Boolean(errors.start || errors.overlap)}
               helperText={errors.start}
               sx={{ flex: 1 }}
             />
@@ -430,14 +444,19 @@ export const ManualShiftCreateDialog = ({
               label="Конец"
               InputLabelProps={{ shrink: true }}
               value={endTime}
-              onChange={(e) => setEndTime(e.target.value)}
-              error={Boolean(errors.end)}
+              onChange={(e) => {
+                setEndTime(e.target.value);
+                clearCreateOverlapError();
+              }}
+              error={Boolean(errors.end || errors.overlap)}
               helperText={
                 errors.end ?? (night && date ? `Смена перейдёт на ${formatDayRu(addDaysToDay(date, 1))}` : undefined)
               }
               sx={{ flex: 1 }}
             />
           </Stack>
+
+          {errors.overlap && <Alert severity="error">{errors.overlap}</Alert>}
 
           <TextField
             select
@@ -501,11 +520,6 @@ export const ManualShiftCreateDialog = ({
 };
 
 // --- §3.1: изменить время существующей смены ---
-
-interface EditFormErrors {
-  start?: string;
-  end?: string;
-}
 
 export const ManualShiftEditDialog = ({
   shift,
@@ -607,8 +621,12 @@ export const ManualShiftEditDialog = ({
         else if (Object.keys(fieldErrors).length === 0)
           notify(e?.message ?? 'Некорректные данные', { type: 'error' });
       } else if (code === 'SHIFT_OVERLAP') {
-        const message = manualShiftErrorMessage(e);
-        setErrors({ start: message, end: message });
+        setErrors(
+          buildEditOverlapError(manualShiftErrorMessage(e), {
+            startedChanged,
+            finishedChanged,
+          }),
+        );
       } else if (code === 'SHIFT_NOT_FOUND') {
         notify('Смена не найдена — возможно, уже удалена', { type: 'warning' });
         onDone();
@@ -619,6 +637,8 @@ export const ManualShiftEditDialog = ({
       setSaving(false);
     }
   };
+
+  const clearOverlapError = () => setErrors(clearEditOverlapError);
 
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
@@ -632,7 +652,10 @@ export const ManualShiftEditDialog = ({
               label="Дата начала"
               InputLabelProps={{ shrink: true }}
               value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
+              onChange={(e) => {
+                setStartDate(e.target.value);
+                clearOverlapError();
+              }}
               sx={{ flex: 1 }}
             />
             <TextField
@@ -641,8 +664,11 @@ export const ManualShiftEditDialog = ({
               label="Начало"
               InputLabelProps={{ shrink: true }}
               value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
-              error={Boolean(errors.start)}
+              onChange={(e) => {
+                setStartTime(e.target.value);
+                clearOverlapError();
+              }}
+              error={Boolean(errors.start || errors.highlightStart)}
               helperText={errors.start}
               sx={{ flex: 1 }}
             />
@@ -654,7 +680,10 @@ export const ManualShiftEditDialog = ({
               label="Дата конца"
               InputLabelProps={{ shrink: true }}
               value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
+              onChange={(e) => {
+                setEndDate(e.target.value);
+                clearOverlapError();
+              }}
               sx={{ flex: 1 }}
             />
             <TextField
@@ -663,14 +692,19 @@ export const ManualShiftEditDialog = ({
               label={isOpenShift ? 'Завершить задним числом' : 'Конец'}
               InputLabelProps={{ shrink: true }}
               value={endTime}
-              onChange={(e) => setEndTime(e.target.value)}
-              error={Boolean(errors.end)}
+              onChange={(e) => {
+                setEndTime(e.target.value);
+                clearOverlapError();
+              }}
+              error={Boolean(errors.end || errors.highlightEnd)}
               helperText={
                 errors.end ?? (isOpenShift ? 'Смена перейдёт в статус «Завершена»' : undefined)
               }
               sx={{ flex: 1 }}
             />
           </Stack>
+
+          {errors.overlap && <Alert severity="error">{errors.overlap}</Alert>}
 
           <TextField
             select
