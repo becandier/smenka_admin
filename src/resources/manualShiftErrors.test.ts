@@ -12,14 +12,18 @@ describe('manualShiftErrorMessage', () => {
     expect(manualShiftErrorMessage(err)).toBe('У сотрудника уже есть смена 29.12 10:24–10:28');
   });
 
-  it('falls back to default Russian string when SHIFT_OVERLAP message is empty, whitespace, or missing', () => {
+  it('falls back to default Russian string when SHIFT_OVERLAP message is empty, whitespace, missing, or non-string', () => {
     const empty = new HttpError('fallback', 409, { code: 'SHIFT_OVERLAP', message: '' });
     const whitespace = new HttpError('fallback', 409, { code: 'SHIFT_OVERLAP', message: '   ' });
     const missing = new HttpError('fallback', 409, { code: 'SHIFT_OVERLAP' });
+    const nullMsg = new HttpError('fallback', 409, { code: 'SHIFT_OVERLAP', message: null });
+    const numberMsg = new HttpError('fallback', 409, { code: 'SHIFT_OVERLAP', message: 123 });
 
     expect(manualShiftErrorMessage(empty)).toBe('У сотрудника уже есть смена в это время');
     expect(manualShiftErrorMessage(whitespace)).toBe('У сотрудника уже есть смена в это время');
     expect(manualShiftErrorMessage(missing)).toBe('У сотрудника уже есть смена в это время');
+    expect(manualShiftErrorMessage(nullMsg)).toBe('У сотрудника уже есть смена в это время');
+    expect(manualShiftErrorMessage(numberMsg)).toBe('У сотрудника уже есть смена в это время');
   });
 
   it('keeps static Russian mapping for other error codes', () => {
@@ -51,14 +55,18 @@ describe('restoreErrorMessage', () => {
     expect(restoreErrorMessage(err)).toBe('У сотрудника уже есть смена 29.12 10:24–10:28');
   });
 
-  it('falls back to restore-specific Russian string when SHIFT_OVERLAP message is empty/whitespace/missing', () => {
+  it('falls back to restore-specific Russian string when SHIFT_OVERLAP message is empty, whitespace, missing, or non-string', () => {
     const empty = new HttpError('fallback', 409, { code: 'SHIFT_OVERLAP', message: '' });
     const whitespace = new HttpError('fallback', 409, { code: 'SHIFT_OVERLAP', message: '  \n ' });
     const missing = new HttpError('fallback', 409, { code: 'SHIFT_OVERLAP' });
+    const nullMsg = new HttpError('fallback', 409, { code: 'SHIFT_OVERLAP', message: null });
+    const numberMsg = new HttpError('fallback', 409, { code: 'SHIFT_OVERLAP', message: 123 });
 
     expect(restoreErrorMessage(empty)).toBe('На это время уже заведена другая смена');
     expect(restoreErrorMessage(whitespace)).toBe('На это время уже заведена другая смена');
     expect(restoreErrorMessage(missing)).toBe('На это время уже заведена другая смена');
+    expect(restoreErrorMessage(nullMsg)).toBe('На это время уже заведена другая смена');
+    expect(restoreErrorMessage(numberMsg)).toBe('На это время уже заведена другая смена');
   });
 
   it('delegates other error codes to manualShiftErrorMessage', () => {

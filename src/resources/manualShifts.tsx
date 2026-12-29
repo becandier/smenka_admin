@@ -398,7 +398,10 @@ export const ManualShiftCreateDialog = ({
             value={selectedEmployees}
             getOptionLabel={(o) => formatMemberNameFlat(o)}
             isOptionEqualToValue={(o, v) => o.id === v.id}
-            onChange={(_, value) => setEmployeeIds(value.map((o) => o.id))}
+            onChange={(_, value) => {
+              setEmployeeIds(value.map((o) => o.id));
+              clearCreateOverlapError();
+            }}
             renderInput={(params) => (
               <TextField
                 {...params}
