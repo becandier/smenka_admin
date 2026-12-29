@@ -40,12 +40,7 @@ export const NotificationPreferenceCard = ({
   return (
     <Card>
       <CardContent>
-        <Stack
-          direction="row"
-          alignItems="center"
-          justifyContent="space-between"
-          spacing={1}
-        >
+        <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}>
           <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
             <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
               {org.organization_name}
@@ -173,9 +168,7 @@ export const NotificationSettingsView = ({
     {!isPending && data && data.items.length === 0 && (
       <Card>
         <CardContent>
-          <Typography color="text.secondary">
-            Вы пока не состоите ни в одной организации
-          </Typography>
+          <Typography color="text.secondary">Вы пока не состоите ни в одной организации</Typography>
         </CardContent>
       </Card>
     )}
@@ -205,9 +198,7 @@ export const NotificationSettingsTab = () => {
       isPending={isPending}
       isError={isError}
       onRetry={() => void refetch()}
-      onToggleOrg={(organizationId, enabled) =>
-        void updatePreferences(organizationId, { enabled })
-      }
+      onToggleOrg={(organizationId, enabled) => void updatePreferences(organizationId, { enabled })}
       onToggleGroup={(organizationId, group, enabled) =>
         void updatePreferences(organizationId, { groups: { [group]: enabled } })
       }

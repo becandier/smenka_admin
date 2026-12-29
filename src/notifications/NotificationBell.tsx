@@ -62,11 +62,7 @@ export const BellPopoverContent = ({
           Уведомления
         </Typography>
         <Tooltip title="Настройки уведомлений">
-          <IconButton
-            size="small"
-            aria-label="Настройки уведомлений"
-            onClick={onSettings}
-          >
+          <IconButton size="small" aria-label="Настройки уведомлений" onClick={onSettings}>
             <SettingsIcon fontSize="small" />
           </IconButton>
         </Tooltip>

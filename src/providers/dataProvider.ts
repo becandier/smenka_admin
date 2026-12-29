@@ -1654,17 +1654,13 @@ export const dataProvider: DataProvider = {
     return request(`/notifications?${search.toString()}`);
   },
   getUnreadNotificationsCount: (organizationId?: string | null) => {
-    const query = organizationId
-      ? `?organization_id=${encodeURIComponent(organizationId)}`
-      : '';
+    const query = organizationId ? `?organization_id=${encodeURIComponent(organizationId)}` : '';
     return request(`/notifications/unread-count${query}`);
   },
   markNotificationRead: (notificationId: string) =>
     request(`/notifications/${encodeURIComponent(notificationId)}/read`, { method: 'POST' }),
   markAllNotificationsRead: (organizationId?: string | null) => {
-    const query = organizationId
-      ? `?organization_id=${encodeURIComponent(organizationId)}`
-      : '';
+    const query = organizationId ? `?organization_id=${encodeURIComponent(organizationId)}` : '';
     return request(`/notifications/read-all${query}`, { method: 'POST' });
   },
   // Одно уведомление — открыть его по нажатию на push (web_push/backend.md). Чужое или
@@ -1989,15 +1985,22 @@ export const dataProvider: DataProvider = {
   // возвращает график к базовым временам для всех дней.
   setScheduleWeeklyRules: (
     scheduleId: string,
-    rules: { weekday: number; is_enabled: boolean; start_time: string | null; end_time: string | null }[],
+    rules: {
+      weekday: number;
+      is_enabled: boolean;
+      start_time: string | null;
+      end_time: string | null;
+    }[],
   ) =>
     request(`${orgBase()}/work-schedules/${scheduleId}/weekly-rules`, {
       method: 'PUT',
-      body: JSON.stringify({ rules: rules.map((rule) => ({
-        ...rule,
-        start_time: rule.is_enabled ? rule.start_time : null,
-        end_time: rule.is_enabled ? rule.end_time : null,
-      })) }),
+      body: JSON.stringify({
+        rules: rules.map((rule) => ({
+          ...rule,
+          start_time: rule.is_enabled ? rule.start_time : null,
+          end_time: rule.is_enabled ? rule.end_time : null,
+        })),
+      }),
     }),
   // Личные переопределения сотрудника: контракт бэка заменяет ВЕСЬ список переопределений
   // сотрудника по ВСЕМ графикам сразу (PUT .../members/{user_id}/schedule-overrides), в отличие

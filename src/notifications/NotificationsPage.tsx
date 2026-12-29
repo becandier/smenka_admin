@@ -102,7 +102,7 @@ export const NotificationsFeedTab = ({
       >
         <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap>
           {showOrgFilter && (
-            <FormControl size="small" sx={{ minWidth: 220 }}>
+            <FormControl size="small" variant="outlined" sx={{ minWidth: 220 }}>
               <InputLabel id="notifications-org-filter-label" shrink>
                 Организация
               </InputLabel>
